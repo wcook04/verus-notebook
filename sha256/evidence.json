@@ -1,5 +1,5 @@
 {
-  "source_hash": "dd1a80d444d06bcc8133e7b834c4fcbde97e3307333b7748b46eda91f08dc5f5",
+  "source_hash": "9c2623f7326cf98bbcf2e6b4ba997bc3dac7e9bd3a659251427b45656ab86824",
   "abc_hash": "2cbbfac9dc95983a74f4370fc738d0e2173f63edf031ca969f738fb47f9733d9",
   "mutants": [
     {
@@ -61,11 +61,11 @@
       "failed": [
         {
           "object": "BlockBuffer::digest_pad",
-          "clause": "delim_at_tail_len"
+          "clause": "two_blocks"
         },
         {
           "object": "BlockBuffer::digest_pad",
-          "clause": "two_blocks"
+          "clause": "delim_at_tail_len"
         }
       ],
       "reason": "postcondition not satisfied: macro_rules! property {"
@@ -513,7 +513,7 @@
       "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 0.0001,
+      "seconds": 0.000121,
       "actual": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "error": null
     },
@@ -524,7 +524,7 @@
       "digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 5.8e-05,
+      "seconds": 8e-05,
       "actual": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
       "error": null
     },
@@ -535,7 +535,7 @@
       "digest": "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 6.5e-05,
+      "seconds": 8.2e-05,
       "actual": "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
       "error": null
     },
@@ -546,7 +546,7 @@
       "digest": "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 7.1e-05,
+      "seconds": 8.2e-05,
       "actual": "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
       "error": null
     },
@@ -557,7 +557,7 @@
       "digest": "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 6.3e-05,
+      "seconds": 8.2e-05,
       "actual": "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
       "error": null
     },
@@ -568,7 +568,7 @@
       "digest": "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 7.5e-05,
+      "seconds": 7.9e-05,
       "actual": "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
       "error": null
     },
@@ -579,7 +579,7 @@
       "digest": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 5.6e-05,
+      "seconds": 7.8e-05,
       "actual": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
       "error": null
     },
@@ -590,7 +590,7 @@
       "digest": "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 7.1e-05,
+      "seconds": 7.9e-05,
       "actual": "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb",
       "error": null
     },
@@ -601,7 +601,7 @@
       "digest": "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c",
       "by": "by (compute_only)",
       "ok": true,
-      "seconds": 7.5e-05,
+      "seconds": 7.9e-05,
       "actual": "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c",
       "error": null
     }
@@ -614,7 +614,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.643392,
+      "at": 1797803645.3593931,
       "error": null
     },
     "<[T; N] as core::convert::TryFrom<&'a [T]>>::try_from": {
@@ -624,7 +624,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.6433961,
+      "at": 1797803645.359398,
       "error": null
     },
     "core::array::from_fn": {
@@ -634,7 +634,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.6433978,
+      "at": 1797803645.359401,
       "error": null
     },
     "u32::to_be_bytes": {
@@ -644,7 +644,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.643399,
+      "at": 1797803645.359402,
       "error": null
     },
     "u64::to_be_bytes": {
@@ -654,7 +654,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.6434,
+      "at": 1797803645.359403,
       "error": null
     },
     "<[T]>::fill": {
@@ -664,7 +664,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.643401,
+      "at": 1797803645.359404,
       "error": null
     },
     "BlockBuffer::get_pos": {
@@ -674,7 +674,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.643403,
+      "at": 1797803645.359406,
       "error": null
     },
     "BlockBuffer::get_data": {
@@ -684,7 +684,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.643404,
+      "at": 1797803645.359406,
       "error": null
     },
     "BlockBuffer::reset": {
@@ -694,7 +694,7 @@
         "The runner calls the published implementation.",
         "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
       ],
-      "at": 1797697176.643404,
+      "at": 1797803645.3594072,
       "error": null
     },
     "to_u32s": {
@@ -707,7 +707,7 @@
         "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
         "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
       ],
-      "at": 1797697176.792347,
+      "at": 1797803646.169594,
       "error": null
     },
     "compress_u32": {
@@ -720,7 +720,7 @@
         "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
         "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
       ],
-      "at": 1797697182.752301,
+      "at": 1797803651.286687,
       "error": null
     },
     "compress": {
@@ -733,7 +733,7 @@
         "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
         "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
       ],
-      "at": 1797697191.789152,
+      "at": 1797803658.6680489,
       "error": null
     },
     "BlockBuffer::pad_with_zeros": {
@@ -746,7 +746,7 @@
         "`compress` is a recorder object (`Compress::call`) in place of the published closure, as in examples/rustcrypto/build.py",
         "`self.data()` is read as the bytes fed in after the last whole block (at the start) and from the published `get_data` (after)"
       ],
-      "at": 1797697191.93358,
+      "at": 1797803659.3935978,
       "error": null
     },
     "BlockBuffer::digest_pad": {
@@ -759,7 +759,7 @@
         "`compress` is a recorder object (`Compress::call`) in place of the published closure, as in examples/rustcrypto/build.py",
         "`self.data()` is read as the bytes fed in after the last whole block (at the start) and from the published `get_data` (after)"
       ],
-      "at": 1797697192.123708,
+      "at": 1797803660.19172,
       "error": null
     },
     "BlockBuffer::len64_padding_be": {
@@ -772,7 +772,7 @@
         "`compress` is a recorder object (`Compress::call`) in place of the published closure, as in examples/rustcrypto/build.py",
         "`self.data()` is read as the bytes fed in after the last whole block (at the start) and from the published `get_data` (after)"
       ],
-      "at": 1797697192.368625,
+      "at": 1797803661.096333,
       "error": null
     },
     "Sha256VarCore::message_length_in_bits": {
@@ -785,7 +785,7 @@
         "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
         "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
       ],
-      "at": 1797697192.418278,
+      "at": 1797803661.149258,
       "error": null
     },
     "Compressor::new": {
@@ -798,7 +798,7 @@
         "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
         "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
       ],
-      "at": 1797697203.389089,
+      "at": 1797803668.7432802,
       "error": null
     },
     "Sha256VarCore::finalize": {
@@ -811,7 +811,7 @@
         "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
         "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
       ],
-      "at": 1797697241.188396,
+      "at": 1797803691.918815,
       "error": null
     }
   }

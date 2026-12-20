@@ -1,6 +1,6 @@
 {
  "source": "NIST FIPS 180-4, Secure Hash Standard (SHS), August 2015. https://doi.org/10.6028/NIST.FIPS.180-4",
- "title": "SHA-256 in RustCrypto sha2, verified against FIPS 180-4",
+ "title": "SHA-256 finalization in RustCrypto’s compact software implementation",
  "root": [
   "Sha256VarCore::finalize"
  ],
@@ -32,15 +32,15 @@
   }
  ],
  "outside": [
-  "The contract of `Sha256VarCore::finalize` covers SHA-256 messages of whole bytes with ℓ < 2^64, excluding SHA-224 and messages with a partial byte.",
-  "The caller must establish the length bound in `message_under_2_64_bits`.",
-  "Input splitting, `update` and block counting are outside this file.",
+  "The contract of `Sha256VarCore::finalize` covers SHA-256 messages made up of whole bytes. It excludes SHA-224 and messages ending in a partial byte.",
+  "The caller must establish `message_under_2_64_bits`. The original message length ℓ must be less than 2^64 bits.",
+  "The caller splits the input into blocks. This proof leaves `update_blocks` and block counting to the caller.",
   "The preconditions `block_len_counts_earlier` and `state_is_hash_of_earlier` require the count n and the hash value H(n) after processing the earlier message blocks.",
   "For `compress256`, this file verifies the compact software backend only.",
   "Backend selection, the unrolled software implementation and the SHA-NI and ARM implementations are outside this proof.",
   "Three `external_body` methods of `BlockBuffer`, `get_pos`, `get_data` and `reset`, supply trusted contracts for the buffer operations in place of verifying the unsafe code in block-buffer.",
   "Six `assume_specification` declarations supply axiomatic specifications for Rust standard library functions.",
-  "Verus and the Rust compiler are trusted.",
+  "The proof relies on Verus, the library specifications in vstd, the Z3 solver and the Rust compiler.",
   "The proof makes no claim about timing.",
   "Verus checks functional correctness against the definitions in this file.",
   "Whether the definitions express FIPS 180-4 requires separate review."
@@ -794,9 +794,9 @@
       },
       {
        "object": "BlockBuffer::len64_padding_be",
-       "clause": "zero_bytes_under_64",
+       "clause": "whole_blocks",
        "relation": "implied by",
-       "note": "For `abc`, 52 zero bytes would fill one block and 116 would fill two. Only 52 is less than 64."
+       "note": "In SHA-256, `abc` takes 3 bytes, the padding marker `0x80` takes 1 and the length field takes 8. That leaves 52 zero bytes in one 64-byte block, or 116 in two blocks."
       },
       {
        "object": "fewest_zero_bits",
@@ -809,9 +809,9 @@
       },
       {
        "object": "BlockBuffer::len64_padding_be",
-       "clause": "whole_blocks",
+       "clause": "zero_bytes_under_64",
        "relation": "implied by",
-       "note": "Where does 52 come from? In a 64-byte block, `abc` takes 3 bytes, `0x80` takes 1 and the length takes 8. The 7 zero bits in `0x80` count too, so k = 7 + 8 × 52 = 423."
+       "note": "For `abc`, only 52 meets both conditions. The byte `0x80` is `10000000` in binary. Its seven zeros count too, so FIPS 180-4 gives k = 7 + 8 × 52 = 423 zero bits."
       }
      ]
     },
@@ -1236,7 +1236,7 @@
        "object": "Sha256VarCore::finalize",
        "clause": "state_is_hash_of_earlier",
        "relation": "assumed",
-       "note": "The precondition of `finalize` requires the invariant maintained by `update`, which is outside this file. The state is H(n) for the n message blocks already processed. With `earlier` empty the condition is `state == H0()`."
+       "note": "The caller supplies H(n), the hash value after processing the first n message blocks from H(0). For n = 0, `state == H0()`. This proof does not check whether `update_blocks` establishes that precondition."
       }
      ]
     }

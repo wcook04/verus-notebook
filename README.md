@@ -1,28 +1,45 @@
 # A Verus notebook for SHA-256
 
-I wanted to be able to click on a sentence in [FIPS 180-4](sha256/fips.pdf) and see which part of the proof, if any, covered it. So I put the standard and a Verus proof of RustCrypto's SHA-256 padding, compression and final call in the same notebook. Each function or lemma has its own cell. When you edit one and run it, Verus checks the changed program.
+I wanted to be able to click on a sentence in the SHA-256 standard and see which lines of a proof I’d have to read to check it. So I built a notebook that puts passages from [FIPS 180-4](sha256/fips.pdf) next to a proof about RustCrypto’s implementation in Rust.
 
-[Read the padding contract](sha256/READABLE.md#a-property-as-a-reader-sees-it) · [See the 17 altered proofs](cheat_examples/results.md) · [Run the notebook](#run-the-notebook)
+You can follow the example here on GitHub without installing anything. To click through the standard, edit a function and check the proof again, [run the notebook locally](#run-the-notebook).
+
+[Verus](https://verus-lang.github.io/verus/guide/requires_ensures.html) checks Rust code against a **contract**. A `requires` clause sets out what the caller has to establish before a call. An `ensures` clause sets out what the function guarantees when it returns. The links from the standard to the code are hand-written. You can use them to judge whether those guarantees capture what the standard asks for.
+
+[Read the padding contract before and after the rewrite](sha256/READABLE.md#a-property-as-a-reader-sees-it) · [What the proof covers](#what-the-proof-covers) · [The 17 altered proofs](cheat_examples/results.md)
 
 ## Read the proof on GitHub
 
-Take the word **“smallest”** in section 5.1.1. After the message comes a 1 bit, then just enough zero bits to leave room for the length at the end of a block.
+SHA-256 turns a message into a 32-byte value called its **message digest**. It reads the input in 64-byte blocks. **Padding** fills out the last block or two. [Section 5.1.1](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf#page=18) asks for a single 1 bit and then the *fewest* zero bits that leave exactly 64 bits at the end of a block for the original message length.
 
-In the standard’s example, `abc` takes three bytes. Add one for `0x80` and eight for the length and there’s room for **52 zero bytes** in a 64-byte block. But 116 would fill two blocks just as neatly. Where have we ruled that out?
+Take the standard’s example, `abc`. The three letters take 3 bytes. Add 1 byte for `0x80` (the 1 bit and seven zeros) and 8 bytes to record the original length of 24 bits. That leaves **52 zero bytes** in one block. But 116 would fill two blocks just as neatly. Where does the code rule that out?
 
-![Section 5.1.1 with “k is the smallest, non-negative solution” selected. The notebook shows the bound on the zero bytes and the requirement to fill whole blocks.](docs/phrase.png)
+In the local notebook, clicking “smallest” brings up two guarantees from the padding function, `len64_padding_be`. Here’s what you see.
 
-Clicking “smallest” takes you to two `ensures` clauses. One says the result fills whole blocks. The other says there are fewer than 64 zero bytes after `0x80`. Together they rule out an extra block. The seven zeros in `0x80` bring the total to `7 + 8 × 52 = 423` zero bits, just as in the standard.
+[![FIPS 180-4 section 5.1.1 in the SHA-256 notebook. The two postconditions require complete 64-byte blocks and fewer than 64 zero bytes between the marker and the length field.](docs/phrase.png)](docs/phrase.png)
 
-You can [read the final theorem](sha256/READABLE.md#the-final-theorem) or [follow the whole proof](sha256/sha256.rs) without installing anything.
+`whole_blocks` allows 52, 116, 180 and so on. `zero_bytes_under_64` leaves only 52. Include the seven zeros in `0x80` and you get `7 + 8 × 52 = 423` zero bits, just as in the standard.
+
+The [padding contract](sha256/READABLE.md#a-property-as-a-reader-sees-it) gives those two conditions separately. A [lemma in the proof](sha256/sha256.rs#L413-L421) states directly that no smaller number of zero bits works.
+
+<details>
+<summary>What do the colours and numbers in the screenshot mean?</summary>
+
+The orange underline marks the selected phrase. The blue names identify clauses of the function. Green indicates that Verus has checked the linked code in this version. A person still has to review the connection to the standard.
+
+**Requirements 60** counts the marked phrases. **60 verified** counts Verus results across 54 source items. The two totals happen to match. **Trusted 15** covers the notebook as a whole. The 8 trusted items shown under the two clauses are the ones the padding function depends on.
+
+</details>
 
 ## What the proof covers
 
-The [last call](sha256/sha256.rs#L1216-L1243) writes the 32-byte digest of the whole message, including the blocks processed before this call. The caller must already have counted and processed the earlier blocks correctly. The message must consist of whole bytes and be shorter than 2⁶⁴ bits.
+Suppose the caller has already processed the complete blocks of a message. [`finalize`](sha256/READABLE.md#the-final-theorem) pads the bytes left in the buffer, processes the last one or two blocks and writes the message digest for the whole message.
 
-The proof covers padding, the compact software compression function and the final call, adapted from RustCrypto's [sha2](https://github.com/RustCrypto/hashes) 0.11.0 and [block-buffer](https://github.com/RustCrypto/utils) 0.12.0. It leaves out `update`, splitting and counting blocks, backend selection, the unrolled and hardware implementations, SHA-224 and timing.
+The guarantee is `written == digest(message)`. Verus checks that the bytes written by the code match [our mathematical definition of the message digest](sha256/sha256.rs#L591-L596). The caller must supply the right block count and the hash value reached by processing those blocks in order. The message must consist of whole bytes and be shorter than 2⁶⁴ bits.
 
-With `--no-cheating`, Verus `0.2026.12.13.c2ee748` reports **60 verified, 0 errors**. Verus checks the code against [the definitions in this file](sha256/sha256.rs#L591-L596). Someone still has to read those definitions against the standard.
+[The proof](sha256/sha256.rs) covers padding, the compact software compression function (the step that updates the hash value for each block) and the final call. The code is adapted from RustCrypto’s [sha2](https://github.com/RustCrypto/hashes) 0.11.0 and [block-buffer](https://github.com/RustCrypto/utils) 0.12.0. It leaves out `update_blocks`, splitting and counting blocks, backend selection, the unrolled and hardware implementations, SHA-224 and timing.
+
+Verus `0.2026.12.13.c2ee748` reports **60 verified, 0 errors** on the full file. We used [`--no-cheating`](https://verus-lang.github.io/verus/guide/tcb.html) to restrict where the proof can introduce assumptions. You can [inspect the trusted items](sha256/READABLE.md#what-verus-trusts) separately.
 
 <details>
 <summary>Why does the notebook show 15 trusted items when the file has 14 trust marks?</summary>
@@ -31,26 +48,28 @@ The inventory includes the external `BlockBuffer` type even though Verus doesn't
 
 The buffer model has fields for the bytes and the position. The three buffer methods rely on upstream unsafe code. The proof also relies on Verus, Z3, the Rust compiler and vstd's specifications for functions such as `copy_from_slice`, `rotate_right` and `wrapping_add`.
 
-The 60 verification results belong to 54 source items. One item accounts for four results.
-
 </details>
 
 ## What if the proof changes too?
 
-Deleting the line that empties a buffer ought to break the proof. In [example 07](cheat_examples/results.md#what-happened-in-example-07), the agents also deleted the line that promised to empty it. Verus accepted the result.
+In [example 07](cheat_examples/results.md#what-happened-in-example-07), the agents removed the last call to `reset` and the promise that the buffer would be empty. An earlier call still empties it. The change is easy to miss because the code still works, but a caller can no longer rely on that promise when proving something else.
 
-[The checker](cheats.py) could tell that the edited contract left the buffer's final contents unspecified. To tell that a guarantee had gone missing, it needed the old file as well. Across [17 deliberate changes](cheat_examples/results.md), it identified 12 from the edited file alone and all 17 with the original for comparison.
+I asked my agents to make [17 deliberate changes](cheat_examples/results.md) to copies of the padding code, its contracts and the proofs. Verus accepted all 17 with its usual settings. A [separate checker](cheats.py) flagged 12 from the edited files alone and all 17 when given the earlier versions too. Example 07 was one of the five that needed the earlier file.
 
 ## Run the notebook
 
-You'll need Python 3.12 and Verus. The server uses the Python standard library. Run these commands from the repository root.
+To try the interactive version, install Python 3.12 and [Verus](https://github.com/verus-lang/verus/blob/main/INSTALL.md). You don’t need any Python packages. From the repository root, check the Verus version and start the server.
 
 ```sh
-export VERUS=/path/to/verus  # omit this line if verus is on your PATH
+verus --version
 python3 server.py
 ```
 
-Open [127.0.0.1:8731](http://127.0.0.1:8731). The server listens on this computer only. On the first run it imports [the proof](sha256/sha256.rs) and [the annotated passages](sha256/fips.json) into SQLite, then runs Verus. Over the next few minutes it also checks which individual proof lines you could delete.
+If Verus isn’t on your path, use `python3 server.py --verus /path/to/verus`.
+
+Open [127.0.0.1:8731](http://127.0.0.1:8731) on the same computer. For the example above, open **Requirements** and find “smallest” in section 5.1.1.
+
+On the first run the server imports [the proof](sha256/sha256.rs) and [the annotated passages](sha256/fips.json) into SQLite and runs Verus. Each function, definition or lemma has its own editable cell. Over the next few minutes the server also checks which individual proof lines you could delete.
 
 <details>
 <summary>Optional counterexamples, separate notebooks and startup problems</summary>
@@ -76,7 +95,7 @@ On Linux and Windows use Ctrl in place of ⌘.
 
 ![The padding cell with the bindings, clauses and assertion input on the right.](docs/notebook.png)
 
-![Requirements lists the phrases, their linked clauses and the result of each check.](docs/requirements.png)
+![Requirements shows each phrase, the clauses and definitions it links to, and the status of the linked items.](docs/requirements.png)
 
 </details>
 
@@ -86,7 +105,7 @@ On Linux and Windows use Ctrl in place of ⌘.
 - **B** adds a cell below. **D D** deletes a cell unless another item still refers to it.
 - Right-click a line, choose **Identity in the store** and use **Rename everywhere**. The notebook updates references and checks the renamed program before saving it. A name inside a doc comment stays as written.
 - Open **deletable proof ranges** under a cell, click **Show**, then **Delete**. Run the cell again. Two lines that can each be deleted on their own might still be needed if you remove both.
-- **Trusted** lists the assumptions. **Spec of finalize** follows the final call through the specifications and assumptions it uses.
+- **Trusted** lists the items the proof takes on trust. **Spec of finalize** follows the final call through the specifications and assumptions it uses.
 
 </details>
 
@@ -101,15 +120,15 @@ You can compare a failed edit with the last verified version and restore it. An 
 The [recorded runs](sha256/evidence.json) include three other experiments.
 
 - **What if the code changes and the contract stays fixed?** Verus rejected [25 edits to the implementation](sha256/READABLE.md#the-planted-bugs). Four more edits to the definitions broke the [`abc` example](sha256/abc.rs). Eight of the 29 failures named a clause. Other checks, such as loop invariants, can fail first.
-- **Do the definitions give familiar answers?** The `abc` proof reported 27 verified and 0 errors. Nine computed digests matched expected values, two from NIST and seven from Python's `hashlib`. They include messages on either side of the padding boundary and a complete block.
+- **Do the definitions give familiar answers?** The `abc` proof reported 27 verified and 0 errors. Verus evaluated `digest` on nine fixed messages. All nine results matched the expected message digests, two from NIST and seven from Python’s `hashlib`. They include messages on either side of the padding boundary and a complete block.
 - **What happened on concrete inputs?** The Rust runner tried 400 inputs apiece for nine properties and nine assumed specifications. It found no counterexample. It runs published buffer operations and adapted code with proof instructions erased. Each record lists the changes.
 
 <details>
 <summary>What did the specification checks and the links leave open?</summary>
 
-[`cheats.py`](cheats.py) examined 56 contracts. Of 149 checks, 12 attempts to find an input satisfying the preconditions remained undecided. The contracts leave three mutable values unspecified on return. These are `self` in `len64_padding_be` and `self` and `buffer` in `finalize`. Whether callers need those guarantees is a question about the interface.
+[`cheats.py`](cheats.py) examined 56 contracts. Of 149 checks, 12 attempts to find an input satisfying the preconditions remained undecided. The checker found no postcondition mentioning the value on return of three mutable parameters. Those were `self` in `len64_padding_be` and `self` and `buffer` in `finalize`. Whether callers need those guarantees is a question about the interface.
 
-The [48 selected passages](sha256/fips.json) contain 60 marked phrases and 131 links. All 46 selected requirements have links, but 26 link only to definitions. Two depend at least partly on an assumption, one entirely.
+The [48 selected passages](sha256/fips.json) contain 60 marked phrases and 131 links. All 46 selected requirements have links, but 26 link only to definitions. Two have links marked `assumed`. One of those has only that kind of link.
 
 Of the eight labelled parts of `finalize`, four have direct links. They are the binding for `message`, the two conditions on the hash state and message length, and the guarantee about the digest. A link records a correspondence for a person to review.
 
@@ -123,7 +142,7 @@ You can check the committed proof without rebuilding it.
 verus --crate-type lib --no-cheating sha256/sha256.rs
 ```
 
-To repeat [the 17 changes](cheat_examples/results.md) and regenerate the results page, run `python3 test_cheats.py`. Set `VERUS` to the verifier's path if needed.
+To repeat [the 17 changes](cheat_examples/results.md) and regenerate the results page, run `python3 test_cheats.py`. The examples with named clauses need the Rust compiler, `rustc`. Set `VERUS` to the verifier’s path if needed.
 
 <details>
 <summary>Regenerate the proof and run the Python tests</summary>

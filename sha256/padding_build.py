@@ -182,9 +182,9 @@ property! {
             => [forall|i: int| tail_len < i < padded.len() - 8 ==> padded[i] == 0],
         "length: the final 8 bytes of padded are the 64-bit block equal to ℓ (section 5.1.1), most significant byte first"
             => [ends_with(padded, big_endian(length_in_bits))],
-        "zero_bytes_under_64: the number of zero bytes after the 0x80 is at least 0 and less than 64"
+        "zero_bytes_under_64: there are 0 to 63 bytes between 0x80 and the length field"
             => [0 <= padded.len() - (tail_len + 1 + 8) < 64],
-        "whole_blocks: the length of padded is a multiple of 64 bytes, 512 bits (section 5.1.1)"
+        "whole_blocks: padded consists of whole 64-byte blocks"
             => [padded.len() % 64 == 0],
         "earlier_blocks_unchanged: frame condition on the history: blocks_before is a prefix of blocks_after"
             => [starts_with(blocks_after, blocks_before)],

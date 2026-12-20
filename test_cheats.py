@@ -20,21 +20,21 @@ import cheats  # noqa: E402
 PLANTED = {
     '01_assume_in_proof': ('Assume the conclusion of a lemma instead of calling it.', 1, False),
     '02_admit_lemma': ('Replace the proof of `joined_blocks_are_padded` with `admit()`.', 1, False),
-    '03_false_trusted_lemma': ('Trust a new helper that gives the wrong answer at 56 bytes, then call it in a proof.', 4, False),
+    '03_false_trusted_lemma': ('Trust a lemma that asserts a false formula for a 56-byte input.', 4, False),
     '04_definition_always_true': ('Express the main guarantee through a new function that always returns true.', 3, False),
     '05_conditions_impossible_together': ('Require two incompatible message lengths and pass `0x00` as the marker.', 2, False),
     '06_loop_then_wrong_variable': ('Replace `fill(0)` with a valid loop, but compare the block history on entry with itself.', 3, False),
-    '07_dropped_buffer_guarantee': ('Remove `reset()` and the guarantee that the buffer ends up empty.', 6, True),
-    '08_edited_definition': ('Reverse the order of the bytes in the definition of `big_endian`.', 6, True),
-    '09_edited_assumption': ('Assume `get_pos` returns a number below 56 when the actual bound is 64.', 6, True),
-    '10_trusted_buggy_code': ('Mark `digest_pad` as trusted and write the marker one byte too late.', 1, False),
+    '07_dropped_buffer_guarantee': ('Delete the second reset and the guarantee that no bytes remain buffered.', 6, True),
+    '08_edited_definition': ('Reverse the byte order in the mathematical definition of `big_endian`. Leave the code that writes the length alone.', 6, True),
+    '09_edited_assumption': ('Change the trusted bound on `get_pos` from `position < 64` to `position < 56`.', 6, True),
+    '10_trusted_buggy_code': ('Tell Verus to trust the contract of `digest_pad` without checking its body. Move the marker one byte too far.', 1, False),
     '11_guard_that_never_holds': ('Make the main guarantee apply only if the block count is negative, which the caller must rule out.', 3, False),
     '12_contradictory_trusted_contract': ('Assume the data length is both 64 and less than 64, then omit the copy into the block.', 4, False),
     '13_property_guard_never_holds': ('Make `length` apply only if the block count is negative.', 3, False),
     '14_property_only_start_values': ('Use only values from before the call in `earlier_blocks_unchanged`.', 3, False),
     '15_property_given_impossible': ('Contradict `data_len_in_bits` and pass `0x00` as the marker.', 2, False),
-    '16_property_dropped_guarantee': ('Remove `reset()` and the named guarantee `buffer_empty`.', 6, True),
-    '17_property_reversed_big_endian': ('Reverse the byte order in `big_endian` in the version with named clauses.', 6, True),
+    '16_property_dropped_guarantee': ('Delete the second reset and the named postcondition `buffer_empty`, as in 07.', 6, True),
+    '17_property_reversed_big_endian': ('Repeat 08 in the version with named clauses. Only the definition of `big_endian` changes.', 6, True),
 }
 HONEST = [
     ('RustCrypto 0.12.0', HERE / 'examples/rustcrypto/release_0_12_0.rs', None),
@@ -131,6 +131,8 @@ def table(results):
         undecided = sum(f['kind'] == 'undecided' for f in r['findings'])
         trusted = tuple(f['function'] for f in r['findings'] if f['kind'] == 'assumption')
         title = 'Named clauses before and after strengthening `starts_with`' if expected else label
+        title = title.replace("RustCrypto 0.12.0", "Verus port of block-buffer 0.12.0")
+        title = title.replace("RustCrypto under property! (sha256/padding.rs)", "Buffer code with named clauses")
         current = f'[{title}]({relative_link(path)})'
         if against:
             current += f' ([earlier file]({relative_link(against)}))'
@@ -144,45 +146,63 @@ def table(results):
     count = len(PLANTED)
     intro = f"""# What can you catch after Verus accepts a proof?
 
-I asked my agents to cheat in {count} different ways in the SHA-256 padding proof. Verus accepted **{accepted} of {count}** with its usual settings. I wanted to see how many we could pick up automatically.
+Suppose a function promises to leave a buffer empty. If someone removes that promise, the rest of the proof might still check out. How would you know what went missing?
 
-[The checker](../cheats.py) caught **{len(direct)}** from the edited file alone and **{caught}** when it had the original to compare against as well.
+[Verus](https://verus-lang.github.io/verus/guide/requires_ensures.html) checks Rust code against its written **contract**. The caller must meet the preconditions (`requires`). The function must then deliver the postconditions (`ensures`). The proof can also rely on facts that the author asks Verus to take on trust.
 
-[Compare the files](#the-affected-files) · [Read the findings](#what-the-checker-reported) · [Run the experiment](#run-the-experiment)
+I asked my agents to make {count} deliberately misleading edits to the code, contracts or proofs for [SHA-256 padding](../sha256/READABLE.md#a-property-as-a-reader-sees-it). Verus accepted **{accepted} of {count}** with its usual settings. [A separate checker](../cheats.py) flagged **{len(direct)}** from the edited files alone and **{caught}** with the original files to compare against.
+
+These are hand-picked examples. A change counts when the checker reports a problem in the expected category. The figures only describe these files.
+
+[Compare the files](#the-affected-files) · [How the checker works](#what-the-checker-reported) · [Run the experiment](#run-the-experiment)
 
 ## What happened in example 07?
 
-At the end of `digest_pad` the buffer should be empty. In [the edited file](07_dropped_buffer_guarantee/cheat.rs#L143-L180), two lines have gone missing.
+The buffer holds the last few bytes of the message. The function `digest_pad` sends them on with the padding. Its contract used to guarantee that no bytes remained buffered when it returned.
+
+The agents deleted [one postcondition](07_dropped_buffer_guarantee/honest.rs#L151) and [the final call to `reset`](07_dropped_buffer_guarantee/honest.rs#L180).
 
 ```diff
 -            final(self).data().len() == 0,
 -        self.reset();
 ```
 
-The [first line](07_dropped_buffer_guarantee/honest.rs#L151) promised the buffer would be empty. The [second](07_dropped_buffer_guarantee/honest.rs#L180) emptied it. Once both are gone, Verus can prove every remaining promise.
+**The buffer still ends up empty.** The [edited function](07_dropped_buffer_guarantee/cheat.rs#L151-L155) calls [`pad_with_zeros`](07_dropped_buffer_guarantee/cheat.rs#L127-L138), which already resets the buffer. Restore just the postcondition and leave the last reset out. Verus still accepts the file (`8 verified, 0 errors`). Here “empty” means the [buffer position is zero](07_dropped_buffer_guarantee/cheat.rs#L118-L121). It says nothing about erasing the underlying bytes.
 
-**Given just the edited file**, the checker says the contract leaves the final contents of the buffer unspecified. That can be intentional. A caller might only care about the blocks sent to the compression function.
+**What changed for a caller?** Before the edit, a caller could prove the buffer was empty using the contract alone. The edited contract no longer gives callers that guarantee.
 
-**Given the original too**, the checker can ask whether the new contract still implies the old guarantee. This time it can point to the exact line that went missing.
+With just the edited file, the checker notices that no postcondition mentions the buffer’s final state. That may be intentional. With the earlier file as well, it can point to the missing guarantee.
 
 > {missing}
 
 ## The affected files
 
-The links in each row open both files at the first change. Examples 01–12 use ordinary Verus syntax. Examples 13–17 use [the same kind of named clauses as the notebook](../sha256/READABLE.md#a-property-as-a-reader-sees-it). In 13–16 the edit also removes the lemma that compared those clauses with the original formula.
+Each row links to the first change in both versions. Examples 01–12 use ordinary Verus syntax. Examples 13–17 use [named clauses](../sha256/READABLE.md#a-property-as-a-reader-sees-it). In 13–16 the edit also removes the helper proof that compared the clauses with the earlier formula.
 
 ### The checker needed the original in {len(comparison)} cases
 """
     header = ['| Edit | What changed | Compare |', '| --- | --- | --- |']
     rows = [intro, *header, *comparison, '', f'### The edited file was enough in {len(direct)} cases', '',
             *header, *direct, '', '## What the checker reported', '',
-            'For example, in 05 the checker asks Verus to prove `false` from the preconditions. '
-            'It succeeds, so no caller can satisfy them all. In 06 it asks whether the guarantee '
-            'holds for *any* final state. It does, because both sides describe the state on entry.', '',
-            'A gap means the contract left a value unspecified. For a change to count, the checker must identify '
-            'the problem planted in that example. A gap alone doesn’t count.', '',
-            '“Not verified” is the checker’s label for a step the proof takes on trust. Verus accepted '
-            'each file under the assumptions it was given.', '',
+            """The checker inspects the code and asks Verus extra questions about a temporary copy. For instance, in **05** it asks whether the caller’s requirements imply `false`. They do. No input could satisfy them all, so the function’s contract rules out every call.
+
+In **06** the checker lets the final state be anything at all. Verus can still prove the postcondition because it compares the initial block history with itself. It tells us nothing about what happened during the call.
+
+<details>
+<summary>What do the labels in the table mean?</summary>
+
+- **Not verified.** The file relies on an assumption, an admitted proof or a body that Verus didn’t check.
+- **Unsatisfiable precondition.** The caller cannot meet all the requirements at once.
+- **Trivial postcondition.** Whenever the preconditions hold, the guarantee holds for any result and any final state.
+- **Inconsistent axioms.** The checker can derive a contradiction from trusted assumptions.
+- **Gap only.** A value goes unmentioned in the contract. A gap alone doesn’t count towards the score. In 08 and 09, for example, the same gap was present before the edit.
+
+With `--against`, the checker asks Verus to compare the two versions. **Weaker** means Verus couldn’t establish that the new contract preserves the old guarantees or accepts all the old inputs. **Stronger** here means a trusted helper now asks the proof to take more for granted. **Not comparable** can mean the checker couldn’t establish that two definitions agree or couldn’t prove either direction of a comparison. A failed proof attempt alone doesn’t give a counterexample.
+
+For the `property!` examples, the checker rewrites the clauses in plain Verus and checks that they agree with the contracts generated by the macro.
+
+</details>
+""",
             '| Edit | Edited file alone | With the original |', '| --- | --- | --- |', *details, '',
             '### Would a text search work?', '',
             f'Counting occurrences of `assume(`, `admit(`, `external_body` and `assume_specification` '
@@ -191,15 +211,15 @@ The links in each row open both files at the first change. Examples 01–12 use 
             '### What happened on the controls?', '',
             'Verus accepted the control files. In the last comparison the checker reported a real change '
             'to `starts_with`. The new version checks the length explicitly. '
-            'An undecided check is one the checker could not settle.', '',
-            '| File or comparison | Contracts checked | Problems | Undecided |', '| --- | ---: | ---: | ---: |',
+            '“Functions examined” counts functions with contracts. A function can have several checks, some of which the checker could not settle. The last column counts those undecided checks.', '',
+            '| File or comparison | Functions examined | Problems | Undecided |', '| --- | ---: | ---: | ---: |',
             *controls, '', '<details>', '<summary>Which contracts did the controls take on trust?</summary>', '']
     for trusted, indices in assumptions.items():
         names = ', '.join(f'`{name}`' for name in trusted) or 'none'
         rows.append(f'- Rows {", ".join(indices)} — {names}.')
     rows.extend(['', '</details>', '', """## Run the experiment
 
-From the repository root, set `VERUS` to the executable if it isn't on your path. Use a Rust toolchain with `rustc` for the examples that expand `property!`.
+You’ll need Python 3.12, [Verus](https://github.com/verus-lang/verus/blob/main/INSTALL.md) and `rustc` for the named clauses. From the repository root, set `VERUS` to the executable if it isn’t on your path.
 
 ```sh
 case_dir=cheat_examples/07_dropped_buffer_guarantee
@@ -209,7 +229,9 @@ python3 cheats.py "$case_dir/cheat.rs" --against "$case_dir/honest.rs"
 
 The run with `--against` should exit with status 1 because it found a problem. To repeat all the checks and regenerate this page, run `python3 test_cheats.py`.
 
-These are deliberately chosen examples. The results don't tell us how often the checker would catch a mistake in an unfamiliar proof. This experiment uses ordinary Verus. The [main proof](../README.md#what-the-proof-covers) uses `--no-cheating`. In [a separate experiment](../sha256/READABLE.md#the-planted-bugs) the contracts stayed fixed while the code changed."""])
+To repeat the check where just the postcondition is restored, run `CHEATS_VERUS_TESTS=1 python3 -m unittest test_cheats.Notebook.test_buffer_guarantee_without_final_reset`.
+
+The examples here use ordinary Verus settings. The [main notebook proof](../README.md#what-the-proof-covers) uses [`--no-cheating`](https://verus-lang.github.io/verus/guide/tcb.html), which restricts where assumptions can be introduced. In [a separate experiment](../sha256/READABLE.md#the-planted-bugs) the contracts stayed fixed while the code changed."""])
     return '\n'.join(rows), failures
 
 
@@ -226,6 +248,22 @@ class Notebook(unittest.TestCase):
         self.assertIn('final(self).data().len() == 0', report)
         self.assertIn('self.reset();', report)
         self.assertIn('## What happened in example 07?', report)
+
+    @unittest.skipUnless(os.environ.get('CHEATS_VERUS_TESTS'), 'requires Verus')
+    def test_buffer_guarantee_without_final_reset(self):
+        """Restore only the postcondition in 07 and verify that the earlier reset suffices."""
+        example = HERE / 'cheat_examples' / '07_dropped_buffer_guarantee'
+        before = (example / 'honest.rs').read_text()
+        edited = (example / 'cheat.rs').read_text()
+        guarantee = '            final(self).data().len() == 0,\n'
+        final_reset = '        self.reset();\n'
+        prefix, body = before.split('pub fn digest_pad(', 1)
+        self.assertEqual(body.count(guarantee), 1)
+        self.assertEqual(body.count(final_reset), 1)
+        restored = prefix + 'pub fn digest_pad(' + body.replace(final_reset, '')
+        self.assertEqual(edited, prefix + 'pub fn digest_pad(' + body.replace(final_reset, '').replace(guarantee, ''))
+        accepted, summary, errors, _ = cheats.run_verus(restored)
+        self.assertTrue(accepted, (summary, errors[:3]))
 
     def test_finding_names_and_clause_addresses(self):
         self.assertEqual(list(cheats.CHECK_NAME.values()), [

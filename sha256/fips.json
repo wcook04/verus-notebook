@@ -796,7 +796,7 @@
        "object": "BlockBuffer::len64_padding_be",
        "clause": "zero_bytes_under_64",
        "relation": "implied by",
-       "note": "For L message bytes, ℓ = 8 L and k = 7 + 8 z. The congruence becomes L + 1 + z + 8 ≡ 0 (mod 64). The clause `whole_blocks` gives the congruence and `zero_bytes_under_64` gives 0 <= z < 64. Lemma `fewest_zeros_is_least` proves minimality. Lemma `len64_padding_be_equals_original` relates the clauses to `fips_padded`, and `fips_padded_is_fips_padded_bits` relates byte padding to bit padding."
+       "note": "For `abc`, 52 zero bytes would fill one block and 116 would fill two. Only 52 is less than 64."
       },
       {
        "object": "fewest_zero_bits",
@@ -811,7 +811,7 @@
        "object": "BlockBuffer::len64_padding_be",
        "clause": "whole_blocks",
        "relation": "implied by",
-       "note": "For L message bytes and z zero bytes, `whole_blocks` gives L + 1 + z + 8 ≡ 0 (mod 64). The bound `zero_bytes_under_64` selects one solution. Lemma `fewest_zeros_is_least` establishes minimality."
+       "note": "Where does 52 come from? In a 64-byte block, `abc` takes 3 bytes, `0x80` takes 1 and the length takes 8. The 7 zero bits in `0x80` count too, so k = 7 + 8 × 52 = 423."
       }
      ]
     },

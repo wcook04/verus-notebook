@@ -1,93 +1,71 @@
-# Verus contracts a proptest reader can read
+# Reading the SHA-256 proof
 
-The exercise: take open-source cryptography, write its specification from NIST FIPS in English, verify it with Verus, then
-build the tooling that makes the theorem statements read like a property test, in code.
-Here the code is RustCrypto's SHA-256 (sha2 0.11.0 and block-buffer 0.12.0), the standard is FIPS 180-4 and the tooling
-is one Rust macro.
-
-| File | What it is |
-|---|---|
-| [readable.rs](readable.rs) | The macro, `property!` |
-| [sha256.rs](sha256.rs) | The whole proof in one file, from the buffered bytes to the 32 digest bytes. Written by build.py |
-| [build.py](build.py) | Runs padding_build.py and compress/build.py, cuts their output into items, keeps each once and orders them beside the standard. `--check` runs Verus, every planted bug and the fips.json check |
-| [abc.rs](abc.rs) | NIST's "abc" example, checked against the same definitions as sha256.rs (build.py writes both and checks the text is identical) |
-| [padding.rs](padding.rs), [padding_build.py](padding_build.py) | The byte-oriented padding proof on its own |
-| [padding_bits.rs](padding_bits.rs) | The bit-level definition in section 5.1.1, the two minimality proofs and the proof relating bits to bytes. The generator includes this source in both sha256.rs and abc.rs |
-| [evidence.py](../evidence.py) | Records the planted bugs and known answers in `evidence.json` under the exact SHA-256 source digest. When the published crates have been fetched it also records the concrete runs |
-| [fips.json](fips.json) | The FIPS 180-4 sentences that govern SHA-256 of whole bytes, with phrases linked to the definitions and clauses of sha256.rs |
-
-## The final theorem
-
-```rust
-property! {
-    /// sha2 block_api.rs, `finalize_variable_core`: pads the buffered bytes, processes the final one or two message blocks
-    /// and writes the message digest to `out`. Called once, after every complete message block has been processed.
-    /// `earlier` is a ghost parameter, erased from the compiled code: the message blocks `M(1)` to `M(n)` processed before
-    /// this call, in order.
-    #[verifier::spinoff_prover]
-    impl Sha256VarCore
-    fn finalize(&mut self, buffer: &mut BlockBuffer, out: &mut [u8; 32], ghost earlier: Seq<[u8; 64]>)
-
-    on entry {
-        "block_len: the block count in self.block_len on entry" => [let block_len = self.block_len],
-        "state: `H(n)`: the view of self.state on entry" => [let state = self.state@],
-        "message: M, the whole message: the concatenation of earlier followed by the buffered bytes"
-            => [let message = joined(earlier.map_values(|b: [u8; 64]| b@)) + buffer.data()],
-    }
-    on return {
-        "written: the view of out, 32 bytes, on return" => [let written = out@],
-    }
-    requires {
-        "block_len_counts_earlier: block_len equals the length of earlier" => [block_len == earlier.len()],
-        "state_is_hash_of_earlier: state is the hash value `H(n)` reached from the initial hash value `H(0)` by processing the n message blocks of earlier in order"
-            => [state == hash_blocks(H0(), words(earlier))],
-        "message_under_2_64_bits: ℓ = 8 * message.len() is less than 2^64, the bound of section 6.2" => [8 * message.len() < 0x1_0000_0000_0000_0000],
-    }
-    ensures {
-        "digest: written is the 256-bit message digest of message: `H_0(N) || … || H_7(N)` of section 6.2.2, as 32 bytes"
-            => [written == digest(message)],
-    }
-    implementation { RustCrypto's body with the changes below, and proof hints }
-}
-```
-
-For a message of whole bytes, `digest(message)` first pads the message (5.1.1) and parses the result (5.2.1).
-Starting with H(0) from section 5.3.3, it processes each message block in order (6.2.2). The message digest is
-`H_0(N) || … || H_7(N)`, each word encoded as four bytes in the big-endian convention of section 3.1.
-
-The proof covers RustCrypto's compact backend and the final call. The caller establishes the three preconditions of
-`finalize`, including the invariant in `state_is_hash_of_earlier`. The proof omits `update`, the count of complete
-message blocks, the unrolled soft backend, SHA-NI and ARM implementations, and timing. It relies on Verus and on the
-Rust compiler.
-
-## What Verus trusts
-
-The [Verus guide](https://verus-lang.github.io/verus/guide/tcb.html) describes how `--no-cheating` confines assumptions
-to explicitly marked items. On Verus `0.2026.12.13.c2ee748`, removing each mark in turn from the 15 proposed items
-left only the one on the `BlockBuffer` type dispensable. The generated notebook uses 14 marks.
-
-| Mark | Items |
-|---|---|
-| `#[verus::trusted]` | Six `assume_specification` declarations for `u32::from_be_bytes`, `u32::to_be_bytes`, `u64::to_be_bytes`, `<[T; N]>::try_from`, `core::array::from_fn` and `<[T]>::fill` |
-| `#[verus::trusted]` | Three `external_body` functions for block-buffer's unsafe code, `get_pos`, `get_data` and `reset` |
-| `#[verus::trusted]` | The external type specification `ExTryFromSliceError` and the uninterpreted spec function `BlockBuffer::data` |
-| `#[verus::trusted(spec)]` | The interfaces of `word`, `bytes_of` and `big_endian`, which the axiomatic specifications reference |
-
-`BlockBuffer` remains an `external_body` type. Verus does not inspect its fields. The three `trusted(spec)` annotations
-leave the function bodies subject to the ordinary checks. The narrower annotation on `BlockBuffer::data` caused
-Verus to reject the declaration under `--no-cheating`.
-
-Changes to RustCrypto's `finalize_variable_core`, each listed in build.py's FINALIZE_CHANGES:
-
-| Upstream | Here | Why |
-|---|---|---|
-| `let bs = ..; let bit_len = 8 * (..);` | `let bit_len = self.message_length_in_bits(buffer);` | the same two lines, unchanged apart from `BS::U64`, are in `message_length_in_bits`, so their condition and result have named clauses |
-| `buffer.len64_padding_be(bit_len, \|b\| compress256(&mut self.state, &[b.0]));` | a `Compressor` holds the state, `len64_padding_be` calls it, the state is moved back | the closure becomes an object that runs `compress` on the one block and records it, as in the padding proof. Verus cannot keep a mutable borrow of `self.state` inside another object, so the state is moved in and out |
-| `for (chunk, v) in out.chunks_exact_mut(4).zip(self.state.iter())` | `for i in 0..8 { out[4 * i..4 * i + 4].copy_from_slice(..) }` | Verus does not support `chunks_exact_mut` or `zip`. The loop writes the same bytes to the same places |
-
-The output is `[u8; 32]` in place of `Output<Self>`, and `buffer` is the `BlockBuffer` of the padding proof.
+[Padding](#a-property-as-a-reader-sees-it) · [The final call](#the-final-theorem) · [Assumptions](#what-verus-trusts) · [Run the checks](#run) · [Notebook](../README.md)
 
 ## A property, as a reader sees it
+
+How can you tell whether the padding function adds **as few zeros as possible**?
+
+In [section 5.1.1 of FIPS 180-4](fips.txt#L642-L651), the example is `abc`. There are 64 bytes in a block. The message takes 3, the byte `0x80` takes 1 and the length takes 8. That leaves **52 zero bytes**. But 116 would also fill a whole number of blocks. Where does the contract rule that out?
+
+### Before the macro
+
+In the [original contract](../examples/rustcrypto/release_0_12_0.rs#L184-L191), the first `ensures` clause says what the new blocks must contain.
+
+```rust
+joined(new_blocks(old(compress).seen(), final(compress).seen()))
+    == fips_padded(old(self).data(), message_bits(earlier_blocks, old(self).data().len() as int)),
+```
+
+You have to follow [`fips_padded`](sha256.rs#L393-L395) to [`fewest_zeros`](sha256.rs#L371-L373) to find the answer.
+
+### With `property!`
+
+These [two clauses](sha256.rs#L1086-L1089) are part of the contract itself. `tail_len` counts the bytes waiting in the buffer. `padded` contains the bytes this call sends to the compression function.
+
+```rust
+"zero_bytes_under_64: the number of zero bytes after the 0x80 is at least 0 and less than 64"
+    => [0 <= padded.len() - (tail_len + 1 + 8) < 64],
+"whole_blocks: the length of padded is a multiple of 64 bytes, 512 bits (section 5.1.1)"
+    => [padded.len() % 64 == 0],
+```
+
+For `abc`, `whole_blocks` allows 52, 116, 180 and so on. `zero_bytes_under_64` rules out all but 52. In general, any two solutions differ by a multiple of 64 bytes, so only one can lie between 0 and 63.
+
+### Why does the standard say 423?
+
+It counts zero *bits*. The byte `0x80` is `10000000` in binary. Seven zeros are already there, so the total is `7 + 8 × 52 = 423`. [Clicking the word “smallest” in the notebook](../docs/phrase.png) brings up both clauses. The function has no single clause called “smallest”.
+
+What happens when the buffer is nearly full?
+
+| Bytes in the buffer | Marker | Zero bytes | Length field | Bytes sent |
+| ---: | ---: | ---: | ---: | ---: |
+| 3 (`abc`) | 1 | 52 | 8 | 64 |
+| 55 | 1 | 0 | 8 | 64 |
+| 56 | 1 | 63 | 8 | 128 |
+
+At 55 bytes the length fits exactly. One more byte of text means the length has to go in a second block.
+
+<details>
+<summary>Read the original contract in full</summary>
+
+```rust
+pub fn len64_padding_be(&mut self, data_len: u64, compress: &mut impl Compress, Ghost(earlier_blocks): Ghost<int>)
+    requires
+        earlier_blocks >= 0,
+        data_len == message_bits(earlier_blocks, old(self).data().len() as int),
+    ensures
+        joined(new_blocks(old(compress).seen(), final(compress).seen()))
+            == fips_padded(old(self).data(), message_bits(earlier_blocks, old(self).data().len() as int)),
+        final(compress).seen().take(old(compress).seen().len() as int) == old(compress).seen(),
+```
+
+</details>
+
+<details>
+<summary>Read the same function with all seven named guarantees</summary>
+
+This is the [source through the end of the `ensures` section](sha256.rs#L1054-L1092). The implementation follows it.
 
 ```rust
 property! {
@@ -129,80 +107,158 @@ property! {
         "earlier_blocks_unchanged: frame condition on the history: blocks_before is a prefix of blocks_after"
             => [starts_with(blocks_after, blocks_before)],
     }
-    implementation { RustCrypto's body, copied by padding_build.py, with proof hints }
-}
 ```
 
-Top to bottom: the signature, the values bound on entry and on return, the `requires` clauses and the `ensures`
-clauses. Each binding and clause is `"key: label" => [...]`.
+</details>
 
-For comparison, the plain contract it replaces:
+The second clause in the original version uses `take` to say that earlier blocks stay unchanged. The rewrite also says that the history cannot get shorter. The [comparison lemma](sha256.rs#L1561-L1566) proves that the seven clauses together are equivalent to the original two **plus that length bound**. [Why the bound matters](#what-verus-verified).
+
+## The final theorem
+
+The last call has one [guarantee](sha256.rs#L1240-L1243).
 
 ```rust
-pub fn len64_padding_be(&mut self, data_len: u64, compress: &mut impl Compress, Ghost(earlier_blocks): Ghost<int>)
-    requires
-        earlier_blocks >= 0,
-        data_len == message_bits(earlier_blocks, old(self).data().len() as int),
-    ensures
-        joined(new_blocks(old(compress).seen(), final(compress).seen()))
-            == fips_padded(old(self).data(), message_bits(earlier_blocks, old(self).data().len() as int)),
-        final(compress).seen().take(old(compress).seen().len() as int) == old(compress).seen(),
+"digest: written is the 256-bit message digest of message: `H_0(N) || … || H_7(N)` of section 6.2.2, as 32 bytes"
+    => [written == digest(message)],
 ```
+
+`written` means the 32 bytes in the output buffer on return. `message` includes all the blocks the caller has already processed, followed by the bytes still in the buffer. So the claim is about the digest of the **whole message**, even though the call only processes its last one or two padded blocks.
+
+The proof takes a sequence of whole bytes. The caller has to establish three things on entry.
+
+1. The block count is the number of complete blocks already processed.
+2. The saved hash state is the result of processing exactly those blocks, in order, starting from H(0).
+3. The message length in bits is less than 2⁶⁴.
+
+<details>
+<summary>Read the bindings, preconditions and guarantee for finalize</summary>
+
+The proof uses `earlier` to refer to the blocks the caller has already processed. The compiler erases this argument. Here is the [contract up to the implementation](sha256.rs#L1216-L1243).
+
+```rust
+property! {
+    /// sha2 block_api.rs, `finalize_variable_core`: pads the buffered bytes, processes the final one or two message blocks
+    /// and writes the message digest to `out`. Called once, after every complete message block has been processed.
+    /// `earlier` is a ghost parameter, erased from the compiled code: the message blocks `M(1)` to `M(n)` processed before
+    /// this call, in order.
+    #[verifier::spinoff_prover]
+    impl Sha256VarCore
+    fn finalize(&mut self, buffer: &mut BlockBuffer, out: &mut [u8; 32], ghost earlier: Seq<[u8; 64]>)
+
+    on entry {
+        "block_len: the block count in self.block_len on entry" => [let block_len = self.block_len],
+        "state: `H(n)`: the view of self.state on entry" => [let state = self.state@],
+        "message: M, the whole message: the concatenation of earlier followed by the buffered bytes"
+            => [let message = joined(earlier.map_values(|b: [u8; 64]| b@)) + buffer.data()],
+    }
+    on return {
+        "written: the view of out, 32 bytes, on return" => [let written = out@],
+    }
+    requires {
+        "block_len_counts_earlier: block_len equals the length of earlier" => [block_len == earlier.len()],
+        "state_is_hash_of_earlier: state is the hash value `H(n)` reached from the initial hash value `H(0)` by processing the n message blocks of earlier in order"
+            => [state == hash_blocks(H0(), words(earlier))],
+        "message_under_2_64_bits: ℓ = 8 * message.len() is less than 2^64, the bound of section 6.2" => [8 * message.len() < 0x1_0000_0000_0000_0000],
+    }
+    ensures {
+        "digest: written is the 256-bit message digest of message: `H_0(N) || … || H_7(N)` of section 6.2.2, as 32 bytes"
+            => [written == digest(message)],
+    }
+```
+
+</details>
+
+The [definition of `digest`](sha256.rs#L591-L596) follows the standard from padding (§5.1.1) and parsing (§5.2.1) through the initial state (§5.3.3) and compression (§6.2.2). It writes each of the eight final words as four bytes, most significant byte first (§3.1).
+
+The proof covers the padding, the compact software compression function and the adapted final call in RustCrypto's `sha2` 0.11.0 and `block-buffer` 0.12.0. It leaves the caller's `update` logic, input splitting, block counting, backend selection, the unrolled and hardware implementations, SHA-224 and partial bytes outside the proof. It says nothing about timing. A reader still has to compare the definitions with FIPS 180-4.
+
+<details>
+<summary>What changed in RustCrypto’s final call?</summary>
+
+[`FINALIZE_CHANGES` in the builder](build.py) records three changes to `finalize_variable_core`.
+
+1. The two lines that calculate the bit length moved into `message_length_in_bits` so the calculation could have its own contract. The helper uses the block size `BS::U64`.
+2. A `Compressor` takes the place of the closure that updates `self.state`. It records each block for the proof. The code moves the state into the compressor and back out because Verus cannot keep the mutable borrow inside it.
+3. An indexed loop writes the eight words into the same four-byte slices. This avoids `chunks_exact_mut` and `zip`, which this version of Verus cannot check.
+
+The output type here is `[u8; 32]` and the buffer is the `BlockBuffer` model from the padding proof.
+
+</details>
 
 ## What the macro does
 
-- Each clause becomes its own `requires` or `ensures` obligation with its label as a Verus proof note. When a clause
-  fails, Verus prints the label, and `--output-json` lists it under `failed_proof_notes`.
-- In the two name sections, `self` and every `&mut` parameter mean their value on entry or on return.
-  The macro writes Verus's `old(..)` and `final(..)`. They do not appear in the block. `requires` and `ensures` use the bound names.
-- `ghost earlier: T` becomes Verus's `Ghost(earlier): Ghost<T>`. `mut block: T` is a mutable local copy, as in Rust.
-- It also writes `mod name { precondition(..), postcondition(..) }`: the conjunction of each section's clauses, as a spec
-  function of arbitrary entry and return values. The function's contract and the module come from the same tokens. A proof about the module is a proof
-  about the contract. The two functions are `pub(crate)`, so a contract may name private fields.
-- It works for free functions (no `impl Type` line) and for methods with `&mut self` or `&self`, with `impl Trait`,
-  ghost, `&mut` and `mut` parameters, and with or without a return value. sha256.rs uses all of these.
-- The section keywords were renamed on 17 December from `given` and `guarantees` to Verus's own `requires` and `ensures`.
+In [`property!`](readable.rs), `on entry` and `on return` say when to read each value. `requires` says what the caller must supply. `ensures` says what the function promises in return.
+
+Each quoted line gives a clause a name and explains it in English. **Verus checks the expression in brackets.** You can correct the English without changing what Verus proves. If a clause fails, its label appears in the error message and in `failed_proof_notes` in the JSON output.
+
+The idea was to make the property as easy to pick out as it would be in a property test. The macro generates a Verus contract. It doesn't generate random inputs or a `proptest!` suite.
+
+<details>
+<summary>How the macro expands</summary>
+
+- For `self` and mutable references, the two binding sections expand to `old(..)` and `final(..)`. A declaration such as `ghost earlier: T` becomes `Ghost(earlier): Ghost<T>`. A `mut` value parameter is a local mutable copy.
+- The same tokens generate a module with `precondition` and `postcondition` functions. Each joins the corresponding clauses with “and”. The comparison lemmas can call them with arbitrary entry and return values. Both functions are `pub(crate)` so they can refer to private fields.
+- The proof uses free functions and methods, including `&self`, `&mut self`, `impl Trait`, ghost and mutable parameters, with and without return values. Older examples use `given` and `guarantees` for `requires` and `ensures`.
+
+</details>
 
 ## What Verus verified
 
-The full `--no-cheating` run with Verus `0.2026.12.13.c2ee748` reported `60 verified, 0 errors` for `sha256.rs`
-and `27 verified, 0 errors` for `abc.rs`. These are Verus's counts. A store object can account for several
-obligations. Separate checks in `cheats.py` examine the specifications.
+With `--no-cheating`, Verus section 0.2026.12.13.c2ee748` reported **60 verified, 0 errors** on [the proof](sha256.rs) and **27 verified, 0 errors** on [the separate `abc` example](abc.rs). A single function can account for several checks.
 
-`fewest_zeros_is_least` establishes the least non-negative number z of zero bytes needed after 0x80.
-`fewest_zero_bits_is_least` establishes minimality of k in section 5.1.1. For any byte sequence t,
-`fips_padded_is_fips_padded_bits` proves k = 7 + 8z and proves that converting the padded bytes to bits
-gives exactly `fips_padded_bits(bits(t))`. Both sides use `big_endian` for the 64-bit length. Section 6.2 bounds
-the message length in bits by ℓ < 2^64, as required by `finalize`.
+For the padding example there are three useful places to look.
 
-The following lemmas compare the named clauses with the closed forms from
-[compress/template.rs](compress/template.rs) and the [block-buffer example](../examples/rustcrypto/template.rs).
-Each row names the precondition or postcondition it covers.
+- [`fewest_zeros_is_least`](sha256.rs#L399-L405) proves that no smaller number of whole zero bytes will do.
+- [`fewest_zero_bits_is_least`](sha256.rs#L415-L421) makes the same claim about the number of bits in the standard. Its last line quantifies over every smaller non-negative candidate.
+- [`fips_padded_is_fips_padded_bits`](sha256.rs#L462-L477) connects them. For any byte sequence, `k = 7 + 8z`, where `z` counts full zero bytes. The padded bytes, read as bits, agree with the bit definition. Both definitions use `big_endian` for the 64-bit length.
+
+For the final call, the `Compressor` invariant ties its current hash state to the blocks it has recorded. [`digest_of_earlier_and_padded_tail`](sha256.rs#L1741-L1753) joins the earlier blocks and the newly padded tail to recover the digest of the whole message.
+
+### Did rewriting the contracts change them?
+
+There is a subtlety in the padding example. Suppose the old history had five blocks and the new one had only four. What should it mean to take the first five blocks of a four-block sequence? In [this version of vstd](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/vstd/seq.rs#L1087-L1104), `take` uses `subrange`, which expects the end index to be within the sequence. `starts_with` checks the length explicitly.
+
+<details>
+<summary>Compare the named contracts with the original formulas</summary>
+
+The original formulas come from the [compression template](compress/template.rs) and [buffer example](../examples/rustcrypto/template.rs).
 
 | Lemma | States |
 |---|---|
 | `pad_with_zeros_equals_original` | `postcondition` (four clauses) equals the original `ensures` (two clauses) |
-| `digest_pad_equals_original` | `precondition` equals the original `requires`; under it, `postcondition` (ten clauses) equals the original `ensures` (three clauses) |
-| `len64_padding_be_equals_original` | `precondition` equals the original `requires`; `postcondition` (seven clauses) equals the original `ensures` (two clauses) and `after.len() >= before.len()` |
+| `digest_pad_equals_original` | `precondition` equals the original `requires`. Under it, `postcondition` (ten clauses) equals the original `ensures` (three clauses) |
+| `len64_padding_be_equals_original` | `precondition` equals the original `requires`. `postcondition` (seven clauses) equals the original `ensures` (two clauses) and `after.len() >= before.len()` |
 | `to_u32s_equals_original`, `compress_u32_equals_original`, `compress_equals_original` | `postcondition` equals the original `ensures` |
 | `message_length_in_bits_equals_original` | `precondition` equals the original `requires` and `postcondition` equals the original `ensures` |
 
-`starts_with(whole, start)` includes a length bound. A bare `whole.take(n) == start` would leave a gap when n
-exceeds the length of `whole`. In the [pinned vstd source](https://github.com/verus-lang/verus/blob/c2ee7483d80a0141c54b29955b53c1b4f8774bf6/source/vstd/seq.rs#L1087-L1104),
-`take` and `skip` both call `subrange`. Its `recommends` clause requires
-`0 <= start_inclusive <= end_exclusive <= self.len()`. This is why the equivalence lemma for `len64_padding_be`
-includes an extra conjunct.
+</details>
 
-The type invariant of `Compressor` states that `state` holds H(n) after processing the n message blocks recorded
-in `arrays`, starting from H(0). The lemma `digest_of_earlier_and_padded_tail` connects this invariant to the
-final hash value of the whole message.
+## What Verus trusts
+
+The [Verus guide](https://verus-lang.github.io/verus/guide/tcb.html) explains what `--no-cheating` allows. There are **14 explicit trust marks** here. The notebook lists **15 items** because it also shows the external `BlockBuffer` type. Removing the marks one at a time showed that Verus accepted the type without one.
+
+| Mark | Items |
+|---|---|
+| `#[verus::trusted]` | Six `assume_specification` declarations for `u32::from_be_bytes`, `u32::to_be_bytes`, `u64::to_be_bytes`, `<[T; N]>::try_from`, `core::array::from_fn` and `<[T]>::fill` |
+| `#[verus::trusted]` | Three `external_body` functions for block-buffer's unsafe code, `get_pos`, `get_data` and `reset` |
+| `#[verus::trusted]` | The external type specification `ExTryFromSliceError` and the uninterpreted spec function `BlockBuffer::data` |
+| `#[verus::trusted(spec)]` | The interfaces of `word`, `bytes_of` and `big_endian`, which the axiomatic specifications reference |
+
+The model of `BlockBuffer` has fields for the bytes and the position. Verus relies on the contracts for the three methods that use unsafe code upstream. The three `trusted(spec)` marks leave the bodies subject to checking. Verus required a full trust mark on the uninterpreted `BlockBuffer::data`.
+
+The proof also relies on Verus, vstd's library specifications, Z3 and the Rust compiler.
 
 ## The planted bugs
 
-`build.py --check` tests 25 edits to the code and four edits to the definitions. Each edit runs on a separate copy.
-A clause is credited with rejecting an edit only when Verus names it in `failed_proof_notes`. A failure inside a
-loop can precede the postcondition check. The table identifies where to look. The run-specific results are in
-`evidence.json`.
+Two experiments ask different questions.
+
+- **Will the proof catch a wrong implementation?** With the contracts held fixed, Verus rejected all 25 changes to the code. Four more changes to the definitions broke the separate `abc` example. The [recorded results](evidence.json) identify the checks that failed.
+- **What if the proof or contract changes too?** Ordinary Verus accepted [17 deliberately altered padding proofs](../cheat_examples/results.md). In one, both the call to empty the buffer and the promise to empty it disappeared. Checking the edited file alone can't tell you what it used to promise.
+
+<details>
+<summary>Where the 25 implementation changes failed</summary>
+
+The builder tries one edit per copy. It credits a named clause only if Verus includes it in `failed_proof_notes`. A loop invariant, an assertion or a callee's precondition can fail first.
 
 | Bug | Where it fails |
 |---|---|
@@ -211,72 +267,75 @@ loop can precede the postcondition check. The table identifies where to look. Th
 | that byte never written | `digest_pad: delim_at_tail_len` |
 | the first block never passed to `compress` | `digest_pad: two_blocks`, `digest_pad: delim_at_tail_len` |
 | the second block not cleared | `digest_pad: zeros` |
-| the length one byte early | `copy_from_slice`'s own precondition in `digest_pad`: the two slices differ in length, so Rust would panic |
-| bit length counts bytes, not bits | `message_length_in_bits: length` |
+| the length one byte early | `copy_from_slice`'s precondition in `digest_pad` fails because the slices have different lengths |
+| the length counts bytes instead of bits | `message_length_in_bits: length` |
 | 9 bugs in the rounds and the schedule (compress/mutants.py) | inside `compress_u32`: the loop invariant that the working variables are `rounds(..)`, or the check that `w` is W t |
-| only 63 rounds; missing final addition for H7 | inside `compress_u32`, at its last proof step |
+| stopping after 63 rounds or omitting the last addition for H7 | inside `compress_u32`, at its last proof step |
 | K0 or H(0) word 0 off by one in consts.rs | `K32` or `H256_256`, whose `ensures` clauses equate them with the constants of the standard |
 | the block's words parsed in reverse order | inside `to_u32s`, at the check that each chunk is the right four bytes |
-| finalize: the length passed in bytes, not bits | the `requires` clause `data_len_in_bits` of `len64_padding_be`, at the call in finalize |
+| finalize: the length passed in bytes | the `requires` clause `data_len_in_bits` of `len64_padding_be`, at the call in finalize |
 | finalize: the earlier blocks taken in reverse order | the `requires` clause `state_is_hash_of_earlier` of `Compressor::new`, at the call in finalize |
 | finalize: the output words written in reverse order | inside `finalize`, the loop invariant that the bytes written so far are the digest's |
 | finalize: the state left as it was before the padding | inside `finalize`, the same loop invariant, before the loop |
 
-The four edits to the FIPS definitions in compress/mutants.py are planted in abc.rs, and each breaks NIST's "abc"
-example. A bug inside a loop fails at the loop invariant, which is the clause's statement for the part done so far;
-Verus stops there and does not go on to the clause.
+The four edits to the definitions live in [`compress/mutants.py`](compress/mutants.py). The builder applies them to `abc.rs`.
+
+</details>
 
 ## Designs compared
 
-1. **The first version's macro** (`named_property!`, December 15). It named clauses but left each one in raw Verus:
-   `old(self).data().len() as int`, `@`, `=~=` and the `Ghost(..)` pattern in every clause. Rejected: a reader meets the
-   same Verus notation in every line, and the entry and return values are not distinguished by position.
-2. **Each clause as its own spec function**, `len64_padding_be::one_bit(..)`, called from the contract. This would make
-   every clause an object Verus can name. Rejected: `macro_rules!` cannot turn the key inside a string into a function
-   name, and the label format is fixed. The functions would need numbers instead of names. The failure would also point
-   at a call with five arguments.
-3. **An attribute macro**, `#[property(...)]` on an ordinary `fn`, with the clauses as attribute arguments. It reads
-   well, but it needs a procedural-macro crate built for Verus's toolchain. padding.rs must stay one file that
-   `verus --crate-type lib` checks. Rejected for that.
-4. **Synonyms**: `before(self)` and `after(compress)` in place of `old(self)` and `final(compress)`. Rejected: a new
-   word for the same notation, still repeated in every clause.
-5. **Chosen**: values named once, in a section that says when they are read, with `self` written plainly. Clauses are
-   then plain expressions over those names. The macro rewrites `self` and the `&mut` parameters, so `old`, `final`,
-   `Ghost` and `=~=` never reach the reader. The cost is a token-by-token macro, which needs
-   `#![recursion_limit = "1024"]`.
+The useful change was giving a value a name **once**, at the point where it's read. Then the rest of the contract can just say `tail_len`. Adding labels alone left the reader working through `old(self).data().len() as int` each time. Calling it `before(self)` didn't help much either.
+
+<details>
+<summary>Why use a Rust macro?</summary>
+
+Making every clause a separate spec function would give Verus something to name, but `macro_rules!` can't turn a key inside a string into a Rust identifier. A failure would point at a call with several arguments. An attribute macro would need a separate crate built for the Verus toolchain. The current version keeps the proof in one file that `verus --crate-type lib` can check. Processing the tokens this way requires `#![recursion_limit = "1024"]`.
+
+</details>
 
 ## What I could not make readable
 
-- `as int` is still needed in a few names (`tail_len`, `earlier_blocks`): Verus will not pass a length
-  (a `nat`) where an index (an `int`) is wanted. `@` sits only in names and in `block@`, `blocks@`, `suffix@`.
-- `forall|i: int|` and `map_values(|b: [u8; 64]| b@)` stay. They are Rust closure syntax.
-- `starts_with` and `ends_with` are helper names.
-- When a clause fails, Verus prints the right label but points at a line inside the macro, with the property below it.
-- The key in a name's label repeats the name (`"message: ..." => [let message = ...]`). `build.py --check` checks the binding and requires keys to be unique within a contract.
-- The compression proof's hints (from compress/build.py) are asserts and loop invariants, so a bug in the rounds fails
-  at a hint inside `compress_u32` before `next_hash_value` is reached.
+You still have to infer “smallest” from two clauses. The [lemma about bits](sha256.rs#L415-L421) says it directly. That's worth knowing if you want to review the contract without opening the notebook.
+
+Some Verus notation remains. `as int` converts a length into an index, `@` takes a mathematical view of a value, and `forall` and `map_values` still use closure syntax. You also have to look up helpers such as `starts_with` and `ends_with`.
+
+When a clause fails, the label is usually more useful than the line number, which can point inside the macro. A mistake in a compression round can fail at an invariant inside `compress_u32` before Verus reaches `next_hash_value`.
 
 ## fips.json
 
-The passages follow sections 3.1, 3.2, 4.1.2, 4.2.2, 5.1.1, 5.2.1, 5.3.3 and 6.2 in order.
-`build.py --check` compares each passage with `fips.txt` and reports where the extraction moved sub- or superscripts.
-Each phrase can link to an entire definition or to a named clause. A link records how the two correspond.
-A note explains each relation except `defines`, where the note is optional. `order` places the objects beside
-the relevant passages.
+[The annotations](fips.json) follow sections 3.1, 3.2, 4.1.2, 4.2.2, 5.1.1, 5.2.1, 5.3.3 and 6.2. Each link records how a phrase relates to a definition or clause. For example, “implied by” means the reader has to put facts together. The note explains why. A note is optional for “defines”.
 
-Dropped: section 2.2.2, a list of symbols whose operations 3.2 defines again or Rust's own operators write; and, because
-no phrase in them is stated by sha256.rs and no later sentence needs them, 3.1-a, 3.1-b, 3.1-c
-(hex digits), 3.1-g (the right-most hex digit), 3.1-i, 3.1-j, 3.1-k (a 64-bit integer as a pair of 32-bit words),
-3.2-a, 3.2-c, 3.2-i, 3.2-m, 4.2.2-b (cube roots) and 5.3.3-b (square roots). Kept with no link, because the next
-sentence needs them: 3.2-e, 3.2-f and 3.2-g.
+[The builder](build.py) compares passages with [the extracted text](fips.txt), reports displaced subscripts and superscripts, checks that link targets exist and checks the clause labels and bindings. `order` places the code beside the relevant passages. These checks can't establish that a phrase has the intended mathematical meaning.
+
+<details>
+<summary>Which passages were left out?</summary>
+
+Section 2.2.2 lists symbols covered by section 3.2 or Rust operators. The following passages have no counterpart in the proof and no later passage needs them.
+
+- 3.1-a, b, c, g, i, j and k (hexadecimal notation and pairs of 32-bit words)
+- 3.2-a, c, i and m
+- 4.2.2-b and 5.3.3-b (cube and square roots)
+
+The text keeps 3.2-e, f and g without links because the next sentence needs them.
+
+</details>
 
 ## Run
 
-    python3 build.py           # write sha256.rs and abc.rs (needs the network for crates.io)
-    python3 build.py --check   # check docs, links, Verus proofs, edits and known answers
+From the repository root, with Verus on your path, you can check the committed proof directly.
 
-Set `VERUS` to the installed executable. To include trials of the published code, first run `python3 run/fetch.py`
-to populate the offline Cargo fixture. The known-answer checks compare the definitions with expected digests for
-nine messages. These finite checks complement the proof.
+```sh
+verus --crate-type lib --no-cheating sha256/sha256.rs
+verus --crate-type lib --no-cheating sha256/abc.rs
+```
 
-`VERUS` overrides the Verus binary (default `verus` on the PATH).
+To rebuild the files and repeat the experiments, set `VERUS` to the executable if it isn't on your path. The build needs network access to crates.io. The first command is optional and adds concrete trials using the published crates.
+
+```sh
+python3 sha256/run/fetch.py
+python3 sha256/build.py --check
+```
+
+[`build.py`](build.py) assembles the [byte padding proof](padding.rs), [bit proofs](padding_bits.rs) and [compression proof](compress/build.py). It checks that `abc.rs` and `sha256.rs` use identical definitions. [`evidence.py`](../evidence.py) records the changes, nine known answers and any concrete runs against the source digest in [`evidence.json`](evidence.json).
+
+[Back to the notebook](../README.md) · [Run the 17 examples](../cheat_examples/results.md)

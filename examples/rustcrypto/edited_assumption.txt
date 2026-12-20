@@ -1,0 +1,13 @@
+Edited
+
+  get_pos  (assumed, not checked)
+    - ensures position == self.data().len(), position < 64,
+    + ensures position == self.data().len(), position < 56,
+    64 became 56
+
+Same meaning, but the check assumes something different
+
+  digest_pad  through get_pos
+  len64_padding_be  through get_pos
+
+22 statements unchanged.

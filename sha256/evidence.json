@@ -1,0 +1,818 @@
+{
+  "source_hash": "dd1a80d444d06bcc8133e7b834c4fcbde97e3307333b7748b46eda91f08dc5f5",
+  "abc_hash": "2cbbfac9dc95983a74f4370fc738d0e2173f63edf031ca969f738fb47f9733d9",
+  "mutants": [
+    {
+      "id": "padding-d5c990e07c4d",
+      "grp": "padding",
+      "description": "two blocks when one is enough",
+      "old": "        if self.size() - pos - 1 < suffix.len() {",
+      "new": "        if self.size() - pos - 1 <= suffix.len() {",
+      "object": "BlockBuffer::digest_pad",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "BlockBuffer::digest_pad",
+          "clause": "one_block"
+        }
+      ],
+      "reason": "postcondition not satisfied: macro_rules! property {"
+    },
+    {
+      "id": "padding-d11bb551aff8",
+      "grp": "padding",
+      "description": "the wrong byte after the message",
+      "old": "        self.digest_pad(0x80, &data_len.to_be_bytes(), compress);",
+      "new": "        self.digest_pad(0x01, &data_len.to_be_bytes(), compress);",
+      "object": "BlockBuffer::len64_padding_be",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "BlockBuffer::len64_padding_be",
+          "clause": "one_bit"
+        }
+      ],
+      "reason": "postcondition not satisfied: macro_rules! property {"
+    },
+    {
+      "id": "padding-51da48b6ecf0",
+      "grp": "padding",
+      "description": "that byte never written",
+      "old": "        let mut buf = self.pad_with_zeros();\n        buf[pos] = delim;\n\n        let ghost tail = old(self).data();",
+      "new": "        let mut buf = self.pad_with_zeros();let ghost tail = old(self).data();",
+      "object": "BlockBuffer::digest_pad",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "BlockBuffer::digest_pad",
+          "clause": "delim_at_tail_len"
+        }
+      ],
+      "reason": "postcondition not satisfied: macro_rules! property {"
+    },
+    {
+      "id": "padding-119619eda350",
+      "grp": "padding",
+      "description": "the first block never handed over",
+      "old": "            compress.call(&buf);\n            buf.fill(0);",
+      "new": "            buf.fill(0);",
+      "object": "BlockBuffer::digest_pad",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "BlockBuffer::digest_pad",
+          "clause": "delim_at_tail_len"
+        },
+        {
+          "object": "BlockBuffer::digest_pad",
+          "clause": "two_blocks"
+        }
+      ],
+      "reason": "postcondition not satisfied: macro_rules! property {"
+    },
+    {
+      "id": "padding-92835852a4bf",
+      "grp": "padding",
+      "description": "the second block not cleared",
+      "old": "            compress.call(&buf);\n            buf.fill(0);\n            buf[n..].copy_from_slice(suffix);",
+      "new": "            compress.call(&buf);buf[n..].copy_from_slice(suffix);",
+      "object": "BlockBuffer::digest_pad",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "BlockBuffer::digest_pad",
+          "clause": "zeros"
+        }
+      ],
+      "reason": "postcondition not satisfied: macro_rules! property {"
+    },
+    {
+      "id": "padding-955465fceac8",
+      "grp": "padding",
+      "description": "the length one byte early",
+      "old": "        let n = self.size() - suffix.len();",
+      "new": "        let n = self.size() - suffix.len() - 1;",
+      "object": "BlockBuffer::digest_pad",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "BlockBuffer::digest_pad",
+          "clause": null
+        }
+      ],
+      "reason": "precondition not satisfied: buf[n..].copy_from_slice(suffix)"
+    },
+    {
+      "id": "compression-ea82d2d5148c",
+      "grp": "compression",
+      "description": "Sigma1 rotates by 12 instead of 11",
+      "old": "            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);",
+      "new": "            let s1 = e.rotate_right(6) ^ e.rotate_right(12) ^ e.rotate_right(25);",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied at end of loop body: (Vars { a, b, c, d, e, f, g, h }) == rounds(start(H), M, i as int),"
+    },
+    {
+      "id": "compression-bd16447fdbf3",
+      "grp": "compression",
+      "description": "sigma0 rotates by 17 instead of 18",
+      "old": "                let s0 = (w15.rotate_right(7)) ^ (w15.rotate_right(18)) ^ (w15 >> 3);",
+      "new": "                let s0 = (w15.rotate_right(7)) ^ (w15.rotate_right(17)) ^ (w15 >> 3);",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: assert(w == W(M, i as int))"
+    },
+    {
+      "id": "compression-39036fc43f01",
+      "grp": "compression",
+      "description": "sigma1 rotates where it should shift",
+      "old": "                let s1 = (w2.rotate_right(17)) ^ (w2.rotate_right(19)) ^ (w2 >> 10);",
+      "new": "                let s1 = (w2.rotate_right(17)) ^ (w2.rotate_right(19)) ^ (w2.rotate_right(10));",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: assert(w == W(M, i as int))"
+    },
+    {
+      "id": "compression-19666278984f",
+      "grp": "compression",
+      "description": "schedule reads W t-6 instead of W t-7",
+      "old": "                    .wrapping_add(block[(i - 7) % 16])",
+      "new": "                    .wrapping_add(block[(i - 6) % 16])",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: assert(w == W(M, i as int))"
+    },
+    {
+      "id": "compression-eacce1ddf0a6",
+      "grp": "compression",
+      "description": "f takes g instead of e (swapped variable)",
+      "old": "            f = e;",
+      "new": "            f = g;",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied at end of loop body: (Vars { a, b, c, d, e, f, g, h }) == rounds(start(H), M, i as int),"
+    },
+    {
+      "id": "compression-18d7c0ff522b",
+      "grp": "compression",
+      "description": "Ch uses f where it should use g",
+      "old": "            let ch = (e & f) ^ ((!e) & g);",
+      "new": "            let ch = (e & f) ^ ((!e) & f);",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied at end of loop body: (Vars { a, b, c, d, e, f, g, h }) == rounds(start(H), M, i as int),"
+    },
+    {
+      "id": "compression-fc1a46ef79d7",
+      "grp": "compression",
+      "description": "Maj drops the (b & c) term",
+      "old": "            let maj = (a & b) ^ (a & c) ^ (b & c);",
+      "new": "            let maj = (a & b) ^ (a & c);",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied at end of loop body: (Vars { a, b, c, d, e, f, g, h }) == rounds(start(H), M, i as int),"
+    },
+    {
+      "id": "compression-3f3c22d3982f",
+      "grp": "compression",
+      "description": "e gets T2 instead of T1",
+      "old": "            e = d.wrapping_add(t1);",
+      "new": "            e = d.wrapping_add(t2);",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied at end of loop body: (Vars { a, b, c, d, e, f, g, h }) == rounds(start(H), M, i as int),"
+    },
+    {
+      "id": "compression-4e940a9091c4",
+      "grp": "compression",
+      "description": "T1 leaves out W t",
+      "old": "                .wrapping_add(w)\n                .wrapping_add(h);",
+      "new": "                .wrapping_add(h);",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied at end of loop body: (Vars { a, b, c, d, e, f, g, h }) == rounds(start(H), M, i as int),"
+    },
+    {
+      "id": "compression-27214d430faa",
+      "grp": "compression",
+      "description": "only 63 rounds",
+      "old": "        for i in 0..64",
+      "new": "        for i in 0..63",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "precondition not satisfied: last_step(H, M, Vars { a, b, c, d, e, f, g, h })"
+    },
+    {
+      "id": "compression-da76ab6123c5",
+      "grp": "compression",
+      "description": "missing final addition for H7",
+      "old": "        state[7] = state[7].wrapping_add(h);",
+      "new": "        state[7] = h;",
+      "object": "compress_u32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: assert(state@ =~= hash_block(H, M))"
+    },
+    {
+      "id": "compression-07d256dad6a1",
+      "grp": "compression",
+      "description": "K0 off by one in consts.rs",
+      "old": "    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,",
+      "new": "    0x428a2f99, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,",
+      "object": "K32",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "K32",
+          "clause": null
+        },
+        {
+          "object": "compress_u32",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: ... #[trigger] k[t] == K(t) by { assert(k@ =~= Seq::new(64, |t: int| K(t))) by (compute); } }"
+    },
+    {
+      "id": "compression-e0db821f58f8",
+      "grp": "compression",
+      "description": "H(0) word 0 off by one in consts.rs",
+      "old": "    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,",
+      "new": "    0x6a09e668, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,",
+      "object": "H256_256",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "H256_256",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: proof { assert(h@ =~= H0()); }"
+    },
+    {
+      "id": "compression-7e9085508081",
+      "grp": "compression",
+      "description": "block words read in reverse order",
+      "old": "            let chunk = <[u8; 4]>::try_from(&block[4 * i..][..4]).unwrap();",
+      "new": "            let chunk = <[u8; 4]>::try_from(&block[4 * (15 - i)..][..4]).unwrap();",
+      "object": "to_u32s",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "to_u32s",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: proof { assert(chunk@ =~= block@.subrange(4 * i as int, 4 * i + 4)); }"
+    },
+    {
+      "id": "compression-25ccbe8b482e",
+      "grp": "compression",
+      "description": "bit length counts bytes, not bits",
+      "old": "        let bit_len = 8 * (buffer.get_pos() as u64 + bs * self.block_len);",
+      "new": "        let bit_len = (buffer.get_pos() as u64 + bs * self.block_len);",
+      "object": "Sha256VarCore::message_length_in_bits",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "Sha256VarCore::message_length_in_bits",
+          "clause": "length"
+        }
+      ],
+      "reason": "postcondition not satisfied: macro_rules! property {"
+    },
+    {
+      "id": "finalize-c12488e67757",
+      "grp": "finalize",
+      "description": "the length passed in bytes, not bits",
+      "old": "        buffer.len64_padding_be(bit_len, &mut compress, Ghost(self.block_len as int));",
+      "new": "        buffer.len64_padding_be(bit_len / 8, &mut compress, Ghost(self.block_len as int));",
+      "object": "Sha256VarCore::finalize",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "Sha256VarCore::finalize",
+          "clause": "data_len_in_bits"
+        }
+      ],
+      "reason": "precondition not satisfied: [$($req)* #![verifier::proof_note($label)] ({ $($sl)* $($x)+ }),] [$($($rest)*)?] $el $ens $q } }"
+    },
+    {
+      "id": "finalize-bc5879891e99",
+      "grp": "finalize",
+      "description": "the earlier blocks taken in reverse order",
+      "old": "            => [state == hash_blocks(H0(), words(earlier))],",
+      "new": "            => [state == hash_blocks(H0(), words(Seq::new(earlier.len(), |i: int| earlier[earlier.len() - 1 - i])))],",
+      "object": "Sha256VarCore::finalize",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "Sha256VarCore::finalize",
+          "clause": "state_is_hash_of_earlier"
+        }
+      ],
+      "reason": "precondition not satisfied: [$($req)* #![verifier::proof_note($label)] ({ $($sl)* $($x)+ }),] [$($($rest)*)?] $el $ens $q } }"
+    },
+    {
+      "id": "finalize-cdc9f28156c3",
+      "grp": "finalize",
+      "description": "the output words written in reverse order",
+      "old": "            out[4 * i..4 * i + 4].copy_from_slice(&self.state[i].to_be_bytes());",
+      "new": "            out[4 * i..4 * i + 4].copy_from_slice(&self.state[7 - i].to_be_bytes());",
+      "object": "Sha256VarCore::finalize",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "Sha256VarCore::finalize",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied at end of loop body: forall|w: int, k: int| 0 <= w < i && 0 <= k < 4 ==> out[4 * w + k] == #[trigger] bytes_of(H[w])[k],"
+    },
+    {
+      "id": "finalize-8e6869a9f515",
+      "grp": "finalize",
+      "description": "the state left as it was before the padding",
+      "old": "        }\n        self.state = compress.state;\n\n        let ghost H = sha256(joined(earlier.map_values(|b: [u8; 64]| b@)) + tail);",
+      "new": "        }let ghost H = sha256(joined(earlier.map_values(|b: [u8; 64]| b@)) + tail);",
+      "object": "Sha256VarCore::finalize",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "Sha256VarCore::finalize",
+          "clause": null
+        }
+      ],
+      "reason": "invariant not satisfied before loop: self.state@ == H,"
+    },
+    {
+      "id": "definition-549c533ce1e6",
+      "grp": "definition",
+      "description": "Sigma1 with ROTR 7 instead of ROTR 6",
+      "old": "    ROTR(6, x) ^ ROTR(11, x) ^ ROTR(25, x)",
+      "new": "    ROTR(7, x) ^ ROTR(11, x) ^ ROTR(25, x)",
+      "object": "Sigma1",
+      "verus": "rejected",
+      "failed": [],
+      "reason": "expression simplifies to `Vars { h: 528734635, g: 2600822924, f: 1359893119, e: 4211351997, d: 1013904242, c: 3144134277, b: 1779033703, a: 1581565800 } == Vars { a: 1567288269, b: 1779033703, c: 3144134277, d: 1013904242, e: 4197074466, f: 1359893119, g: 2600822924, h: 528734635 }`, which evaluates to false: ...rt(step((Vars { a: 0x6a09e667, b: 0xbb67ae85, c... 0x510e527f, g: 0x9b05688c, h: 0x1f83d9ab })) b..."
+    },
+    {
+      "id": "definition-3b605b5a18ed",
+      "grp": "definition",
+      "description": "Maj with y | z for the last term",
+      "old": "    (x & y) ^ (x & z) ^ (y & z)",
+      "new": "    (x & y) ^ (x & z) ^ (y | z)",
+      "object": "Maj",
+      "verus": "rejected",
+      "failed": [],
+      "reason": "expression simplifies to `Vars { h: 528734635, g: 2600822924, f: 1359893119, e: 4197074466, d: 1013904242, c: 3144134277, b: 1779033703, a: 3764502774 } == Vars { a: 1567288269, b: 1779033703, c: 3144134277, d: 1013904242, e: 4197074466, f: 1359893119, g: 2600822924, h: 528734635 }`, which evaluates to false: ...rt(step((Vars { a: 0x6a09e667, b: 0xbb67ae85, c... 0x510e527f, g: 0x9b05688c, h: 0x1f83d9ab })) b..."
+    },
+    {
+      "id": "definition-e97c476b4812",
+      "grp": "definition",
+      "description": "schedule with W t-6",
+      "old": "        add(add(add(sigma1(W(M, t - 2)), W(M, t - 7)), sigma0(W(M, t - 15))), W(M, t - 16))",
+      "new": "        add(add(add(sigma1(W(M, t - 2)), W(M, t - 6)), sigma0(W(M, t - 15))), W(M, t - 16))",
+      "object": "W",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "abc_schedule_0",
+          "clause": null
+        },
+        {
+          "object": "abc_schedule_1",
+          "clause": null
+        },
+        {
+          "object": "abc_schedule_2",
+          "clause": null
+        },
+        {
+          "object": "abc_schedule_3",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: assert(W(M, 21) == 0x0183fc00) by { assert(add(add(add(sigma1(0x600003c6), 0x00000000), sigma0(0x00000000)), 0x00000000) == 0x0..."
+    },
+    {
+      "id": "definition-07ed15a6206d",
+      "grp": "definition",
+      "description": "round with e = d + T2",
+      "old": "pub open spec fn round(v: Vars, M: Seq<u32>, t: int) -> Vars {\n    let T1 = add(add(add(add(v.h, Sigma1(v.e)), Ch(v.e, v.f, v.g)), K(t)), W(M, t));\n    let T2 = add(Sigma0(v.a), Maj(v.a, v.b, v.c));\n    Vars { h: v.g, g: v.f, f: v.e, e: add(v.d, T1), d: v.c, c: v.b, b: v.a, a: add(T1, T2) }",
+      "new": "pub open spec fn round(v: Vars, M: Seq<u32>, t: int) -> Vars {    let T1 = add(add(add(add(v.h, Sigma1(v.e)), Ch(v.e, v.f, v.g)), K(t)), W(M, t));\n    let T2 = add(Sigma0(v.a), Maj(v.a, v.b, v.c));\n    Vars { h: v.g, g: v.f, f: v.e, e: add(v.d, T2), d: v.c, c: v.b, b: v.a, a: add(T1, T2) }",
+      "object": "round",
+      "verus": "rejected",
+      "failed": [
+        {
+          "object": "abc_rounds_0",
+          "clause": null
+        },
+        {
+          "object": "abc_rounds_1",
+          "clause": null
+        },
+        {
+          "object": "abc_rounds_2",
+          "clause": null
+        },
+        {
+          "object": "abc_rounds_3",
+          "clause": null
+        },
+        {
+          "object": "abc_rounds_4",
+          "clause": null
+        },
+        {
+          "object": "abc_rounds_5",
+          "clause": null
+        },
+        {
+          "object": "abc_rounds_6",
+          "clause": null
+        },
+        {
+          "object": "abc_rounds_7",
+          "clause": null
+        }
+      ],
+      "reason": "assertion failed: ...rt(rounds(start(H0()), M, 1) == (Vars { a: 0x5d6aebcd, b: 0x6a09e667, c: 0xbb67ae85, d: 0x3c6ef372, e: 0xfa2a4622, f: 0x510e527f, g: 0x9b05688c, h: 0x1f83d9ab }))"
+    }
+  ],
+  "kats": [
+    {
+      "name": "empty",
+      "source": "hashlib.sha256",
+      "message": "",
+      "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 0.0001,
+      "actual": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "error": null
+    },
+    {
+      "name": "abc",
+      "source": "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf",
+      "message": "abc",
+      "digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 5.8e-05,
+      "actual": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "error": null
+    },
+    {
+      "name": "two blocks",
+      "source": "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/SHA256.pdf",
+      "message": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+      "digest": "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 6.5e-05,
+      "actual": "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+      "error": null
+    },
+    {
+      "name": "55 bytes",
+      "source": "hashlib.sha256",
+      "message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "digest": "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 7.1e-05,
+      "actual": "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+      "error": null
+    },
+    {
+      "name": "56 bytes",
+      "source": "hashlib.sha256",
+      "message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "digest": "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 6.3e-05,
+      "actual": "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a",
+      "error": null
+    },
+    {
+      "name": "63 bytes",
+      "source": "hashlib.sha256",
+      "message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "digest": "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 7.5e-05,
+      "actual": "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34",
+      "error": null
+    },
+    {
+      "name": "64 bytes",
+      "source": "hashlib.sha256",
+      "message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "digest": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 5.6e-05,
+      "actual": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+      "error": null
+    },
+    {
+      "name": "119 bytes",
+      "source": "hashlib.sha256",
+      "message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "digest": "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 7.1e-05,
+      "actual": "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb",
+      "error": null
+    },
+    {
+      "name": "120 bytes",
+      "source": "hashlib.sha256",
+      "message": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "digest": "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c",
+      "by": "by (compute_only)",
+      "ok": true,
+      "seconds": 7.5e-05,
+      "actual": "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c",
+      "error": null
+    }
+  ],
+  "tested": {
+    "u32::from_be_bytes": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.643392,
+      "error": null
+    },
+    "<[T; N] as core::convert::TryFrom<&'a [T]>>::try_from": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.6433961,
+      "error": null
+    },
+    "core::array::from_fn": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.6433978,
+      "error": null
+    },
+    "u32::to_be_bytes": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.643399,
+      "error": null
+    },
+    "u64::to_be_bytes": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.6434,
+      "error": null
+    },
+    "<[T]>::fill": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.643401,
+      "error": null
+    },
+    "BlockBuffer::get_pos": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.643403,
+      "error": null
+    },
+    "BlockBuffer::get_data": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.643404,
+      "error": null
+    },
+    "BlockBuffer::reset": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "The runner calls the published implementation.",
+        "Generic parameters are instantiated by the runner, as listed in sha256/run/examples.py."
+      ],
+      "at": 1797697176.643404,
+      "error": null
+    },
+    "to_u32s": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Proof blocks, loop invariants, ghost parameters and ghost locals are erased.",
+        "The tuple field of the published hybrid_array::Array<u8, U64> supplies the 64-byte array to compress.",
+        "BlockBuffer is block_buffer::EagerBuffer<U64>. Its get_pos, get_data and reset methods run the published code.",
+        "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
+        "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
+      ],
+      "at": 1797697176.792347,
+      "error": null
+    },
+    "compress_u32": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Proof blocks, loop invariants, ghost parameters and ghost locals are erased.",
+        "The tuple field of the published hybrid_array::Array<u8, U64> supplies the 64-byte array to compress.",
+        "BlockBuffer is block_buffer::EagerBuffer<U64>. Its get_pos, get_data and reset methods run the published code.",
+        "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
+        "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
+      ],
+      "at": 1797697182.752301,
+      "error": null
+    },
+    "compress": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Proof blocks, loop invariants, ghost parameters and ghost locals are erased.",
+        "The tuple field of the published hybrid_array::Array<u8, U64> supplies the 64-byte array to compress.",
+        "BlockBuffer is block_buffer::EagerBuffer<U64>. Its get_pos, get_data and reset methods run the published code.",
+        "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
+        "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
+      ],
+      "at": 1797697191.789152,
+      "error": null
+    },
+    "BlockBuffer::pad_with_zeros": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Verus ghost code erased as Verus erases it: proof blocks, `let ghost`, `hide(..)`, `Ghost(..)` and ghost parameters",
+        "BlockBuffer is the published block_buffer::EagerBuffer<U64>, reached only through its public `digest_blocks`; the `external_body` functions run the published code",
+        "`[u8; 64]` and `Array::<u8, BS>` are the published `hybrid_array::Array<u8, U64>`",
+        "`compress` is a recorder object (`Compress::call`) in place of the published closure, as in examples/rustcrypto/build.py",
+        "`self.data()` is read as the bytes fed in after the last whole block (at the start) and from the published `get_data` (after)"
+      ],
+      "at": 1797697191.93358,
+      "error": null
+    },
+    "BlockBuffer::digest_pad": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Verus ghost code erased as Verus erases it: proof blocks, `let ghost`, `hide(..)`, `Ghost(..)` and ghost parameters",
+        "BlockBuffer is the published block_buffer::EagerBuffer<U64>, reached only through its public `digest_blocks`; the `external_body` functions run the published code",
+        "`[u8; 64]` and `Array::<u8, BS>` are the published `hybrid_array::Array<u8, U64>`",
+        "`compress` is a recorder object (`Compress::call`) in place of the published closure, as in examples/rustcrypto/build.py",
+        "`self.data()` is read as the bytes fed in after the last whole block (at the start) and from the published `get_data` (after)"
+      ],
+      "at": 1797697192.123708,
+      "error": null
+    },
+    "BlockBuffer::len64_padding_be": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Verus ghost code erased as Verus erases it: proof blocks, `let ghost`, `hide(..)`, `Ghost(..)` and ghost parameters",
+        "BlockBuffer is the published block_buffer::EagerBuffer<U64>, reached only through its public `digest_blocks`; the `external_body` functions run the published code",
+        "`[u8; 64]` and `Array::<u8, BS>` are the published `hybrid_array::Array<u8, U64>`",
+        "`compress` is a recorder object (`Compress::call`) in place of the published closure, as in examples/rustcrypto/build.py",
+        "`self.data()` is read as the bytes fed in after the last whole block (at the start) and from the published `get_data` (after)"
+      ],
+      "at": 1797697192.368625,
+      "error": null
+    },
+    "Sha256VarCore::message_length_in_bits": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Proof blocks, loop invariants, ghost parameters and ghost locals are erased.",
+        "The tuple field of the published hybrid_array::Array<u8, U64> supplies the 64-byte array to compress.",
+        "BlockBuffer is block_buffer::EagerBuffer<U64>. Its get_pos, get_data and reset methods run the published code.",
+        "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
+        "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
+      ],
+      "at": 1797697192.418278,
+      "error": null
+    },
+    "Compressor::new": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Proof blocks, loop invariants, ghost parameters and ghost locals are erased.",
+        "The tuple field of the published hybrid_array::Array<u8, U64> supplies the 64-byte array to compress.",
+        "BlockBuffer is block_buffer::EagerBuffer<U64>. Its get_pos, get_data and reset methods run the published code.",
+        "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
+        "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
+      ],
+      "at": 1797697203.389089,
+      "error": null
+    },
+    "Sha256VarCore::finalize": {
+      "runs": 400,
+      "counterexamples": 0,
+      "changes": [
+        "Proof blocks, loop invariants, ghost parameters and ghost locals are erased.",
+        "The tuple field of the published hybrid_array::Array<u8, U64> supplies the 64-byte array to compress.",
+        "BlockBuffer is block_buffer::EagerBuffer<U64>. Its get_pos, get_data and reset methods run the published code.",
+        "Complete message blocks are processed by the compact implementation to prepare the state on entry.",
+        "For Compressor::new, the runner evaluates the ghost initializer and seen() from the file after the call."
+      ],
+      "at": 1797697241.188396,
+      "error": null
+    }
+  }
+}

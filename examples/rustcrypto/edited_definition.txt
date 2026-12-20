@@ -1,0 +1,31 @@
+Edited
+
+  big_endian
+    + (n % 256) as u8,
+    + ((n / 0x0000_0000_0000_0100int) % 256) as u8,
+    + ((n / 0x0000_0000_0001_0000int) % 256) as u8,
+    + ((n / 0x0000_0000_0100_0000int) % 256) as u8,
+    + ((n / 0x0000_0001_0000_0000int) % 256) as u8,
+    + ((n / 0x0000_0100_0000_0000int) % 256) as u8,
+    + ((n / 0x0001_0000_0000_0000int) % 256) as u8,
+    - ((n / 0x0001_0000_0000_0000int) % 256) as u8,
+    - ((n / 0x0000_0100_0000_0000int) % 256) as u8,
+    - ((n / 0x0000_0001_0000_0000int) % 256) as u8,
+    - ((n / 0x0000_0000_0100_0000int) % 256) as u8,
+    - ((n / 0x0000_0000_0001_0000int) % 256) as u8,
+    - ((n / 0x0000_0000_0000_0100int) % 256) as u8,
+    - (n % 256) as u8,
+
+Same words, different meaning
+
+  to_be_bytes       through big_endian  (assumed, not checked)
+  len64_padding_be  through fips_padded > big_endian
+  fips_padded       through big_endian
+
+Verus still accepts edited_definition, including 1 statement whose meaning changed.
+
+21 statements unchanged.
+
+To read again
+
+  len64_padding_be  Example reader read the earlier version on 2026-12-16.

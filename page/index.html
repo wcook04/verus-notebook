@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notebook</title>
+<link rel="preload" href="fonts/stix-two-text-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="borrowed/katex/katex.min.css">
+<link rel="stylesheet" href="page.css">
+<script defer src="borrowed/katex/katex.min.js"></script>
+<script defer src="maths.js"></script>
+<script defer src="shapes.js"></script>
+<script type="module" src="page.js"></script>
+</head>
+<body>
+<header class="top" id="top">
+  <div class="top__row">
+    <b id="title"></b>
+    <nav class="views" id="views" role="tablist" aria-label="Views"></nav>
+    <button id="goto" type="button" title="Go to anything by name"><span class="here">Go to</span><kbd>⌘P</kbd></button>
+    <button id="back" type="button" hidden></button>
+    <span id="claim"></span>
+    <span id="counts"></span>
+    <button id="kernel" type="button" role="status"></button>
+  </div>
+  <div class="viewbar" id="viewbar"></div>
+</header>
+<nav class="toc" id="toc" aria-label="Contents"></nav>
+<main class="nb" id="doc"></main>
+<section class="reqs" id="reqs" aria-label="Requirements" hidden></section>
+<svg class="lines" id="lines" aria-hidden="true"></svg>
+<div class="ends" id="ends"></div>
+<div class="boxlayer" id="boxlayer"><div class="box" id="box" role="dialog" aria-live="polite" hidden></div></div>
+<dialog class="runs" id="runs" aria-label="The run and the versions"></dialog>
+<dialog class="find" id="find" aria-label="Go to"><input type="text" aria-label="Name" placeholder="A name, or words from its description" spellcheck="false" autocomplete="off"><ul></ul></dialog>
+</body>
+</html>

@@ -1,0 +1,6 @@
+Reworded, same meaning
+
+  at_length_position
+  minimal_zero_padding
+
+Nothing changed meaning.

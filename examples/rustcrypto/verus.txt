@@ -1,0 +1,18 @@
+Verus accepts release_0_11_0
+Verus accepts release_0_12_0
+Verus accepts edited_definition
+Verus accepts edited_assumption
+
+Bugs planted in RustCrypto 0.12.0
+Verus rejects two blocks when one is enough
+Verus rejects the wrong byte after the message
+Verus rejects that byte never written
+Verus rejects the first block never handed over
+Verus rejects the second block not cleared
+Verus rejects the length one byte early
+
+With NIST's "abc" example added
+Verus accepts release_0_11_0
+Verus accepts release_0_12_0
+Verus rejects edited_definition
+Verus accepts edited_assumption

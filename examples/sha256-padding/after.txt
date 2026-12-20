@@ -1,0 +1,20 @@
+Edited
+
+  big_endian_length
+    + (bits % 256) as u8,
+    - (bits % 256) as u8,
+
+Same words, different meaning
+
+  encode_length                 through big_endian_length
+  make_final_blocks             through fips_final_blocks > big_endian_length
+  earlier_blocks_are_unchanged  through fips_final_blocks > big_endian_length
+  fips_final_blocks             through big_endian_length
+
+Verus still accepts after, including 3 statements whose meaning changed.
+
+7 statements unchanged.
+
+To read again
+
+  make_final_blocks  Example reader read the earlier version on 2026-12-16.

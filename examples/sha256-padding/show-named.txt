@@ -1,0 +1,84 @@
+make_final_blocks
+Verus checked the code against it. Nobody has recorded reading it.
+
+    pub fn make_final_blocks(earlier_blocks: u64, tail: &[u8]) -> (final_bytes: Vec<u8>)
+    given {
+        "partial_final_block: the pending tail has fewer than 64 bytes"
+            => [tail@.len() < 64],
+        "length_field_capacity: the full original bit length fits in 64 bits"
+            => [message_bits(earlier_blocks as int, tail@.len() as int) <= u64::MAX as int],
+    }
+    guarantees {
+        "final_block_count: return 64 bytes through a 55-byte tail and 128 bytes thereafter"
+            => [final_bytes@.len() == if tail@.len() < 56 { 64nat } else { 128nat }],
+        "tail_preserved: the output starts with every original pending byte in order"
+            => [final_bytes@.take(tail@.len() as int) =~= tail@],
+        "delimiter: the byte immediately after the tail is 0x80"
+            => [final_bytes@[tail@.len() as int] == 0x80u8],
+        "zero_fill: every byte after the delimiter and before the length field is zero"
+            => [forall|i: int| tail@.len() < i < final_bytes@.len() - 8 ==> final_bytes@[i] == 0u8],
+        "full_length_suffix: the final eight bytes encode the full original bit count, big-endian"
+            => [final_bytes@.skip(final_bytes@.len() - 8) =~=
+                big_endian_length(message_bits(earlier_blocks as int, tail@.len() as int))],
+        "minimal_padding: the length starts at bit 448 modulo 512, with the fewest zero bits"
+            => [minimal_zero_padding(message_bits(earlier_blocks as int, tail@.len() as int),
+                7 + 8 * (final_bytes@.len() - tail@.len() - 9))],
+        "fips_final_blocks: the port's original compound contract also holds"
+            => [fips_final_blocks(earlier_blocks as int, tail@, final_bytes@)],
+    }
+    implementation
+
+Named in the statement
+
+    /// FIPS 180-4 §5.1.1, specialized to byte-aligned SHA-256 messages.
+    /// The earlier complete blocks contribute 512 bits apiece.
+    pub open spec fn message_bits(earlier_blocks: int, tail_bytes: int) -> int {
+        512 * earlier_blocks + 8 * tail_bytes
+    }
+
+    /// A 64-bit length field written most-significant byte first.
+    pub open spec fn big_endian_length(bits: int) -> Seq<u8> {
+        seq![
+            ((bits / 0x0100_0000_0000_0000int) % 256) as u8,
+            ((bits / 0x0001_0000_0000_0000int) % 256) as u8,
+            ((bits / 0x0000_0100_0000_0000int) % 256) as u8,
+            ((bits / 0x0000_0001_0000_0000int) % 256) as u8,
+            ((bits / 0x0000_0000_0100_0000int) % 256) as u8,
+            ((bits / 0x0000_0000_0001_0000int) % 256) as u8,
+            ((bits / 0x0000_0000_0000_0100int) % 256) as u8,
+            (bits % 256) as u8,
+        ]
+    }
+
+    /// FIPS puts the length at bit 448 of a 512-bit block, using the fewest zeros.
+    pub open spec fn minimal_zero_padding(bit_length: int, zero_bits: int) -> bool {
+        &&& 0 <= zero_bits < 512
+        &&& at_length_position(bit_length + 1 + zero_bits)
+        &&& forall|k: int| 0 <= k < zero_bits ==> !(#[trigger] at_length_position(bit_length + 1 + k))
+    }
+
+    pub open spec fn fips_final_blocks(earlier_blocks: int, tail: Seq<u8>, final_bytes: Seq<u8>) -> bool {
+        let bits = message_bits(earlier_blocks, tail.len() as int);
+        let zeros = 7 + 8 * (final_bytes.len() - tail.len() - 9);
+        &&& tail.len() < 64
+        &&& final_bytes.len() == if tail.len() < 56 { 64nat } else { 128nat }
+        &&& preserves_tail_and_marks_end(tail, final_bytes)
+        &&& final_bytes.skip(final_bytes.len() - 8) =~= big_endian_length(bits)
+        &&& minimal_zero_padding(bits, zeros)
+    }
+
+Named in those
+
+    pub open spec fn at_length_position(bit_position: int) -> bool {
+        bit_position % 512 == 448
+    }
+
+    /// The first padding byte contains the required one bit and seven zeros.
+    /// All bytes before the final eight-byte length field are then zero.
+    pub open spec fn preserves_tail_and_marks_end(tail: Seq<u8>, final_bytes: Seq<u8>) -> bool {
+        &&& tail.len() + 9 <= final_bytes.len()
+        &&& final_bytes.take(tail.len() as int) =~= tail
+        &&& final_bytes[tail.len() as int] == 0x80u8
+        &&& forall|i: int| tail.len() < i < final_bytes.len() - 8 ==> final_bytes[i] == 0u8
+    }
+

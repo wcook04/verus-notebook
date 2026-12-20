@@ -1,0 +1,93 @@
+len64_padding_be
+Verus checked the code against it, assuming the 5 things listed at the end. Example reader read it on 2026-12-16.
+
+    /// SHA-256 calls this last. The blocks it hands over, joined together, are the end of the message padded as FIPS says.
+    pub fn len64_padding_be(&mut self, data_len: u64, compress: &mut impl Compress, Ghost(earlier_blocks): Ghost<int>)
+        requires
+            earlier_blocks >= 0,
+            data_len == message_bits(earlier_blocks, old(self).data().len() as int),
+        ensures
+            joined(new_blocks(old(compress).seen(), final(compress).seen()))
+                == fips_padded(old(self).data(), message_bits(earlier_blocks, old(self).data().len() as int)),
+            final(compress).seen().take(old(compress).seen().len() as int) == old(compress).seen(),
+
+Named in the statement
+
+    /// RustCrypto's buffer. It reads its bytes and its position through unsafe code, which is assumed here and not checked.
+    #[verifier::external_body]
+    pub struct BlockBuffer { bytes: [u8; 64], position: usize }
+
+    /// Bits in the whole message: 512 for each earlier block, 8 for each byte still in the buffer.
+    pub open spec fn message_bits(earlier_blocks: int, tail_bytes: int) -> int {
+        512 * earlier_blocks + 8 * tail_bytes
+    }
+
+    /// The message bytes waiting in the buffer.
+    pub uninterp spec fn data(&self) -> Seq<u8>;
+
+    /// The blocks joined end to end.
+    pub open spec fn joined(blocks: Seq<Seq<u8>>) -> Seq<u8>
+        decreases blocks.len(),
+    {
+        if blocks.len() == 0 { Seq::empty() } else { joined(blocks.drop_last()) + blocks.last() }
+    }
+
+    /// The blocks handed over since `before`, in order.
+    pub open spec fn new_blocks(before: Seq<Seq<u8>>, after: Seq<Seq<u8>>) -> Seq<Seq<u8>> {
+        after.skip(before.len() as int)
+    }
+
+    spec fn seen(&self) -> Seq<Seq<u8>>;
+
+    /// FIPS 180-4 §5.1.1 in whole bytes: the message, 0x80, the fewest zeros that work, then the length in eight bytes.
+    pub open spec fn fips_padded(tail: Seq<u8>, bits: int) -> Seq<u8> {
+        tail + seq![0x80u8] + zeros(fewest_zeros(tail.len() as int)) + big_endian(bits)
+    }
+
+Named in those
+
+    pub open spec fn zeros(n: int) -> Seq<u8> {
+        Seq::new(n as nat, |i: int| 0u8)
+    }
+
+    /// How many zero bytes bring the message, the 0x80 and the eight length bytes to a whole number of 64-byte blocks.
+    pub open spec fn fewest_zeros(tail_bytes: int) -> int {
+        (64 - (tail_bytes + 1 + 8) % 64) % 64
+    }
+
+    /// A 64-bit number written as eight bytes, most significant first.
+    pub open spec fn big_endian(n: int) -> Seq<u8> {
+        seq![
+            ((n / 0x0100_0000_0000_0000int) % 256) as u8,
+            ((n / 0x0001_0000_0000_0000int) % 256) as u8,
+            ((n / 0x0000_0100_0000_0000int) % 256) as u8,
+            ((n / 0x0000_0001_0000_0000int) % 256) as u8,
+            ((n / 0x0000_0000_0100_0000int) % 256) as u8,
+            ((n / 0x0000_0000_0001_0000int) % 256) as u8,
+            ((n / 0x0000_0000_0000_0100int) % 256) as u8,
+            (n % 256) as u8,
+        ]
+    }
+
+Assumed, not checked
+
+    pub assume_specification[ u64::to_be_bytes ](x: u64) -> (bytes: [u8; 8])
+        ensures bytes@ == big_endian(x as int);
+
+    pub assume_specification<T: Clone>[ <[T]>::fill ](slice: &mut [T], value: T)
+        ensures
+            final(slice)@.len() == old(slice)@.len(),
+            forall|i: int| 0 <= i < old(slice)@.len() ==> cloned(value, #[trigger] final(slice)@[i]);
+
+    #[verifier::external_body]
+    fn get_pos(&self) -> (position: usize)
+        ensures position == self.data().len(), position < 64,
+
+    #[verifier::external_body]
+    fn get_data(&self) -> (data: &[u8])
+        ensures data@ == self.data(), data@.len() < 64,
+
+    #[verifier::external_body]
+    fn reset(&mut self)
+        ensures final(self).data().len() == 0,
+

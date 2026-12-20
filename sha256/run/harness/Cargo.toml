@@ -1,0 +1,13 @@
+# Builds the published block-buffer once. examples.py then compiles each runner against these libraries with rustc.
+[package]
+name = "deps"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+block-buffer = "=0.12.0"
+
+[profile.dev]
+debug = false
+incremental = false

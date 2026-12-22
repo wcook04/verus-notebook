@@ -17,6 +17,8 @@ function h(tag, attrs, ...kids) {
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
+const snapshot = document.documentElement.hasAttribute('data-snapshot');
+const repository = 'https://github.com/wcook04/verus-notebook';
 let doc = null;                 // the newest /api/document
 let live = {states: {}, messages: {}, working: {}, compiles: true, proposals: []};
 let stale = new Set();          // objects whose green has gone because of an edit here
@@ -36,6 +38,10 @@ const SETTLED = new Set(['proved', 'assumes', 'assumed', '']);  // Verus has acc
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
 async function api(path, body) {
+  if (snapshot) {
+    if (body || path !== '/api/document') throw new Error('This notebook is read-only.');
+    path = 'document.json';
+  }
   let r;
   try { r = await fetch(path, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {}); }
   catch (x) { throw new Error('No response from the server.'); }
@@ -165,7 +171,7 @@ class Editor {
     this.wrap = h('div', {class: 'cell cell--code', 'data-id': id, 'data-cell': id, 'data-kind': o.kind, tabindex: '-1', role: 'group', 'aria-label': this.draft ? 'New cell' : fullName(id)},
       h('div', {class: 'bar'}), this.prompt, h('div', {class: 'body'}, this.who, this.input, this.foot), this.tools);
     this.view = makeView({
-      parent: this.input, text: this.base.statement + this.base.body, label: this.draft ? 'New cell' : fullName(id),
+      parent: this.input, readOnly: snapshot, text: this.base.statement + this.base.body, label: this.draft ? 'New cell' : fullName(id),
       nameAt: (t, a, b) => {
         const o = this.o, ref = o.refs && t === o.statement + o.body && o.refs.find(r => r.start === a && r.end === b);
         const x = ref ? ref.object : nameAt(t, a, b);
@@ -173,7 +179,7 @@ class Editor {
       },
       isHint: r => this.hintRanges().some(q => q.from <= r.from && r.to <= q.to),
       describe: peek, complete: completions,
-      keys: [
+      keys: snapshot ? [] : [
         {key: 'Shift-Enter', run: () => { this.run(); step(this.id, 1, true); return true; }},
         {key: 'Mod-Enter', run: () => { this.run(); return true; }},
         {key: 'Escape', run: v => { if (completing(v)) return false; this.wrap.classList.remove('editing'); this.wrap.focus({preventScroll: true}); return true; }},
@@ -205,6 +211,7 @@ class Editor {
 
   buttons() {
     const b = (title, icon, run) => { const e = h('button', {class: 'tool', type: 'button', title, 'aria-label': title, tabindex: '-1', onclick: ev => { ev.stopPropagation(); run(); }}); e.innerHTML = icon; return e; };
+    if (snapshot) return [b('Dependencies and assumptions', ICON.ask, () => this.askHere())];
     const body = !this.draft && this.o.body && ['function', 'lemma'].includes(this.o.kind);
     return [b('Run  ⇧⏎', ICON.run, () => this.run()), ...(body ? [b(`Assert at the cursor  ${MAC ? '⌘' : 'Ctrl+'}I`, ICON.assert, () => this.assertHere())] : []), ...(this.draft ? [] : [b('Dependencies and questions', ICON.ask, () => this.askHere())]), b('Add a cell below', ICON.add, () => addBelow(this.id)), b('Delete this cell', ICON.remove, () => removeCell(this.id))];
   }
@@ -403,6 +410,7 @@ class Editor {
     return {x, after: k <= 0 ? '' : line.length > 1 ? line : lines.length ? `${lines[lines.length - 1]} … ${line}` : line};
   }
   showRepl() {
+    if (snapshot) return;
     const on = active === this.id && this.wrap.classList.contains('editing') || this.repl.contains(document.activeElement);
     const p = on || this.claims.length ? this.place() : null;
     if (!p && !this.repl.contains(document.activeElement)) { this.repl.hidden = !this.claims.length; if (!this.claims.length) return; }
@@ -650,7 +658,7 @@ function stripView(ed, s, o) {
       ...o.removable.map(([a, b]) => h('div', {class: 'ev__range'},
         h('code', {text: o.body.slice(a, b).trim().replace(/\s*\n\s*/g, ' ').replace(/^(.{150}).+$/, '$1 …')}),
         h('button', {class: 'lk', type: 'button', text: 'Show', onclick: () => ed.showRange(a, b)}),
-        h('button', {class: 'lk', type: 'button', text: 'Delete', title: 'Delete this range. Verus then verifies the new text.', onclick: () => ed.deleteRange(a, b)})))]);
+        snapshot ? null : h('button', {class: 'lk', type: 'button', text: 'Delete', title: 'Delete this range. Verus then verifies the new text.', onclick: () => ed.deleteRange(a, b)})))]);
   }
   if (!segs.length) return [];
   const cost = o ? costText(o) : '';
@@ -765,9 +773,10 @@ function paintTop() {
   // Where agents are working, one click away from anywhere.
   const agents = held.length ? h('button', {class: 'count held-count', type: 'button', onclick: () => goTo(held[(held.indexOf(active) + 1) % held.length])}, h('i', {'aria-hidden': 'true'}), `${list([...new Set(held.map(i => live.working[i].by))])} on ${held.length === 1 ? shortName(held[0]) : held.length + ' items'}`) : null;
   $('#counts').replaceChildren(...[agents, ...COUNTS.map(([words, cls, to]) => jump(n(to), words, cls, to))].filter(Boolean));
-  $('#kernel').replaceChildren(words, h('i', {'aria-hidden': 'true'}));
+  $('#kernel').replaceChildren(...(snapshot ? [h('span', {class: 'run-label', text: 'Recorded run'}), h('span', {class: 'run-result', text: 'Recorded · ' + words})] : [words]), h('i', {'aria-hidden': 'true'}));
   const strict = run?.no_cheating;
   $('#kernel').title = [verifierError, run?.summary !== strict?.summary && run?.summary, strict && `verus --no-cheating · ${strict.error || strict.summary}`, `Version ${doc.version}. Open the run and the versions.`].filter(Boolean).join('\n');
+  if (snapshot) $('#kernel').title = 'Recorded Verus run · ' + words;
   // The queries over the store that the page can show. The notebook is one of them.
   const tab = (v, label, count, title) => h('button', {class: 'view' + (JSON.stringify(v) === JSON.stringify(view) ? ' is-on' : ''), type: 'button', role: 'tab', 'aria-selected': JSON.stringify(v) === JSON.stringify(view) ? 'true' : 'false', title, onclick: () => setView(v)}, label, count != null ? h('span', {class: 'num', text: count}) : null);
   $('#views').replaceChildren(...[
@@ -1092,6 +1101,9 @@ function claimCell(c) {
     return h('span', {class: 'cl__std'}, [...secs].map(([sec, t]) => h('button', {class: 'sec-chip', type: 'button', title: `Section ${sec}: “${obj(t.passage).phrases[t.phrase].text}”`, onclick: () => goPhrase(t.passage, t.phrase)}, '§' + sec)));
   };
   const body = h('div', {class: 'body claimed'},
+    snapshot ? h('div', {class: 'claimed__doc snapshot-links'},
+      h('button', {type: 'button', class: 'btn', text: 'Try the padding example', onclick: () => goPhrase('5.1.1-b', 3)}),
+      h('a', {class: 'lk', href: repository, text: 'GitHub'}), 'Read-only') : null,
     h('h1', {}, h('code', {text: fullName(id)}), h('span', {class: 'n-state', 'data-state-of': id}, ...stateView(id))),
     doc_ ? h('p', {class: 'claimed__doc'}, ...prose(doc_, id)) : null,
     h('dl', {class: 'claimed__clauses'}, groups.flatMap(([title, ks]) => [h('dt', {text: title}), h('dd', {}, ks.flatMap(k => [row(k), std(k)]))])),
@@ -1147,9 +1159,11 @@ async function openRuns() {
     run?.verus ? line('verifier', h('code', {text: run.verus.replace(/\s*\n\s*/g, ' · ').replace(/^Verus · /, 'Verus ')})) : null,
     run?.args ? line('arguments', h('code', {text: 'verus ' + run.args.join(' ')})) : null,
     run?.notes?.length ? line('notes', h('code', {text: run.notes.map(n => n.text || JSON.stringify(n)).join('\n')})) : null),
-    h('h3', {text: 'Versions'}), h('p', {class: 'quiet', text: 'Loading'}));
+    snapshot ? h('p', {}, 'This is a read-only copy. ', h('a', {href: repository + '#run-the-notebook', text: 'Run it locally'}), ' to edit cells and check them with Verus.') : h('h3', {text: 'Versions'}));
+  if (!snapshot) body.append(h('p', {class: 'quiet', text: 'Loading'}));
   dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
   if (!dlg.open) dlg.showModal();
+  if (snapshot) return;
   let rows;
   try { rows = await api('/api/history?limit=50'); } catch (x) { body.lastChild.textContent = x.message; return; }
   const err = h('p', {class: 'no', hidden: true});
@@ -1260,10 +1274,10 @@ document.addEventListener('keydown', e => {
   const key = e.target.dataset.cell, ed = eds.get(key), does = f => { e.preventDefault(); f(); };
   if (e.key === 'ArrowDown' || e.key === 'j') does(() => step(key, 1));
   else if (e.key === 'ArrowUp' || e.key === 'k') does(() => step(key, -1));
-  else if (e.key === 'Enter' && e.shiftKey) does(() => { ed?.run(); step(key, 1); });
+  else if (!snapshot && e.key === 'Enter' && e.shiftKey) does(() => { ed?.run(); step(key, 1); });
   else if (e.key === 'Enter' && ed) does(() => ed.view.focus());
-  else if (e.key === 'b') does(() => addBelow(key));
-  else if (e.key === 'd' && ed) does(() => { if (Date.now() - lastD < 600) { lastD = 0; removeCell(key); } else lastD = Date.now(); });
+  else if (!snapshot && e.key === 'b') does(() => addBelow(key));
+  else if (!snapshot && e.key === 'd' && ed) does(() => { if (Date.now() - lastD < 600) { lastD = 0; removeCell(key); } else lastD = Date.now(); });
   else if (e.key === 'Escape') dismiss();
 });
 // Making another cell the active one closes the proof pane of the cell that was, which can be above and change the page's height.
@@ -1729,6 +1743,7 @@ new ResizeObserver(frame).observe($('#doc'));
 
 const aboutCache = new Map();
 async function about(id) {
+  if (snapshot) return {id, hash: obj(id)?.hash, ...obj(id)?.about};
   const key = `${id}@${doc.version}`;
   if (!aboutCache.has(key)) aboutCache.set(key, api(`/api/object/${encodeURIComponent(id)}`).catch(() => ({})));
   return aboutCache.get(key);
@@ -1970,7 +1985,7 @@ function identity(a) {
     a.hash ? h('p', {}, h('code', {text: '@' + a.hash}), ' · hash of the resolved statement and its specification dependencies. Renaming a bound variable, a comment or a proof body does not change it.') : null,
     o.same_as && obj(o.same_as) ? h("p", {}, "Same meaning as ", nameLink(o.same_as)) : null,
     o.last ? h('p', {class: 'n-quiet', text: `Last changed in version ${o.last.version} by ${o.last.by}, ${rel(o.last.at)} · ${o.revisions} ${o.revisions === 1 ? 'revision' : 'revisions'}`}) : null,
-    h('div', {class: 'ask'}, input, h('button', {class: 'btn', type: 'button', onclick: go, text: 'Rename everywhere'})), err];
+    snapshot ? null : h('div', {class: 'ask'}, input, h('button', {class: 'btn', type: 'button', onclick: go, text: 'Rename everywhere'})), err];
 }
 function levels(ls) {
   const [direct = [], ...more] = ls || [], rest = more.flat();
@@ -2012,6 +2027,7 @@ function askView() {
   if (st.length) out.push(h('p', {class: 'n-state', 'data-state-of': sel.o}, ...st));
   if (obj(asked)?.kind !== 'passage') out.push(h('div', {class: 'qas'}, ...qs));
   about(asked).then(a => { FACTS.forEach(([, f], i) => $('.qa__a', qs[i]).replaceChildren(...f(a).filter(k => k != null && k !== false))); frame(); });
+  if (snapshot) return out;
   const input = h('input', {'aria-label': 'Question for Claude', placeholder: 'Question for Claude', value: sel.question || ''});
   const answer = h('div', {class: 'answer', 'aria-live': 'polite'});
   const go = async () => {
@@ -2131,6 +2147,7 @@ async function refresh() {
 let rendered = '';  // the order the cells on screen were built from
 function apply(d) {
   const first = !doc;
+  if (first && snapshot) $('#doc').replaceChildren();
   doc = d;
   phrasesOf.at = null;
   aboutCache.clear();
@@ -2175,25 +2192,32 @@ function onNews(n) {
 }
 
 async function open() {
-  for (const k of ['run', 'add', 'remove', 'ask']) ICON[k] = await (await fetch(`borrowed/jupyterlab/${k}.svg`)).text();
+  for (const k of snapshot ? ['ask'] : ['run', 'add', 'remove', 'ask']) ICON[k] = await (await fetch(`borrowed/jupyterlab/${k}.svg`)).text();
   ICON.assert = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';  // the turnstile
   const health = () => api('/api/status').then(status => {
     const error = status.verus?.ok === false ? status.verus.error || 'Check the Verus installation.' : null;
     if (error !== verifierError) { verifierError = error; if (doc) paintTop(); }
   }).catch(() => {});
-  health();
+  if (snapshot) $('#doc').textContent = 'Loading the SHA-256 notebook…';
+  else health();
   try { await refresh(); }
   catch (e) {
+    if (snapshot) {
+      $('#doc').replaceChildren(h('p', {class: 'error'}, 'Could not open the notebook. ', h('a', {href: repository, text: 'Read the proof on GitHub'})));
+      throw e;
+    }
     if (e.status !== 503) throw e;
     $('#kernel').textContent = 'Verus unavailable';
     $('#top').classList.add('cut');
     $('#doc').replaceChildren(h('p', {class: 'error', text: e.message}));
     return;
   }
-  window.addEventListener('focus', health);
-  const events = new EventSource('/api/events');
-  events.onmessage = e => { if (cut) { cut = false; refresh().then(paintTop); } onNews(JSON.parse(e.data)); };
-  events.onerror = () => { cut = true; paintTop(); };
+  if (!snapshot) {
+    window.addEventListener('focus', health);
+    const events = new EventSource('/api/events');
+    events.onmessage = e => { if (cut) { cut = false; refresh().then(paintTop); } onNews(JSON.parse(e.data)); };
+    events.onerror = () => { cut = true; paintTop(); };
+  }
   await document.fonts.ready;
   fitMaths($('#doc')); for (const ed of eds.values()) measureSoon(ed);
   frame();

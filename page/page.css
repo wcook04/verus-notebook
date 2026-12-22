@@ -179,6 +179,23 @@ kbd { font: inherit; color: var(--ink-3); }
 /* Jupyter's kernel mark: a ring at rest, filled while it works. */
 #kernel { display: flex; flex: none; align-items: center; gap: 0.55em; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; white-space: nowrap; cursor: pointer; }
 #kernel:hover { color: var(--ink); }
+.claimed .snapshot-links { display: flex; flex-wrap: wrap; gap: 0.5em 1em; align-items: center; font: 0.92em var(--font-sans); }
+#kernel .run-label { display: none; }
+@media (max-width: 1000px) {
+  [data-snapshot] #claim, #kernel .run-result { display: none; }
+  #kernel .run-label { display: inline; }
+  [data-snapshot] #kernel { margin-left: auto; }
+}
+@media (max-width: 600px) {
+  [data-snapshot] .top__row { flex-wrap: wrap; height: auto; padding-block: 0.35em; gap: 0.3em; }
+  [data-snapshot] .views { flex-basis: 100%; justify-content: space-between; }
+  [data-snapshot] .view { padding-inline: 0.3em; }
+  [data-snapshot] .view .num { display: none; }
+  [data-snapshot] #kernel .run-result { display: inline; }
+  [data-snapshot] #back { flex: 1 1 5em; }
+  [data-snapshot] #kernel .run-label { display: none; }
+  [data-snapshot] .claimed h1 code { overflow-wrap: anywhere; }
+}
 #kernel i { width: 0.72em; height: 0.72em; border: 1.5px solid var(--ink-3); border-radius: 50%; }
 .busy #kernel i { background: var(--on); border-color: var(--on); }
 .cut #kernel { color: var(--fail); } .cut #kernel i { border-color: var(--fail); background: none; }

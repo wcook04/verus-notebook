@@ -2,21 +2,23 @@
 
 I wanted to be able to click on a sentence in the SHA-256 standard and see which lines of a proof I’d have to read to check it. So I built a notebook that puts passages from [FIPS 180-4](sha256/fips.pdf) next to a proof about RustCrypto’s implementation in Rust.
 
-You can follow the example here on GitHub without installing anything. To click through the standard, edit a function and check the proof again, [run the notebook locally](#run-the-notebook).
+**[Open the notebook](https://wcook04.github.io/verus-notebook/)** · [Try the padding example](https://wcook04.github.io/verus-notebook/?p=5.1.1-b&n=3) · [Browse the requirements](https://wcook04.github.io/verus-notebook/?view=reqs)
+
+You can click through the standard, follow the links to the Rust code and inspect the recorded Verus run in your browser. To edit a function and check the proof again, [run the notebook locally](#run-the-notebook).
 
 [Verus](https://verus-lang.github.io/verus/guide/requires_ensures.html) checks Rust code against a **contract**. A `requires` clause sets out what the caller has to establish before a call. An `ensures` clause sets out what the function guarantees when it returns. The links from the standard to the code are hand-written. You can use them to judge whether those guarantees capture what the standard asks for.
 
 [Read the padding contract before and after the rewrite](sha256/READABLE.md#a-property-as-a-reader-sees-it) · [What the proof covers](#what-the-proof-covers) · [The 17 altered proofs](cheat_examples/results.md)
 
-## Read the proof on GitHub
+## Read the proof
 
 SHA-256 turns a message into a 32-byte value called its **message digest**. It reads the input in 64-byte blocks. **Padding** fills out the last block or two. [Section 5.1.1](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf#page=18) asks for a single 1 bit and then the *fewest* zero bits that leave exactly 64 bits at the end of a block for the original message length.
 
 Take the standard’s example, `abc`. The three letters take 3 bytes. Add 1 byte for `0x80` (the 1 bit and seven zeros) and 8 bytes to record the original length of 24 bits. That leaves **52 zero bytes** in one block. But 116 would fill two blocks just as neatly. Where does the code rule that out?
 
-In the local notebook, clicking “smallest” brings up two guarantees from the padding function, `len64_padding_be`. Here’s what you see.
+In the notebook, [clicking “smallest”](https://wcook04.github.io/verus-notebook/?p=5.1.1-b&n=3) brings up two guarantees from the padding function, `len64_padding_be`. Here’s what you see.
 
-[![FIPS 180-4 section 5.1.1 in the SHA-256 notebook. The two postconditions require complete 64-byte blocks and fewer than 64 zero bytes between the marker and the length field.](docs/phrase.png)](docs/phrase.png)
+[![FIPS 180-4 section 5.1.1 in the SHA-256 notebook. The two postconditions require complete 64-byte blocks and fewer than 64 zero bytes between the marker and the length field.](docs/phrase.png)](https://wcook04.github.io/verus-notebook/?p=5.1.1-b&n=3)
 
 `whole_blocks` allows 52, 116, 180 and so on. `zero_bytes_under_64` leaves only 52. Include the seven zeros in `0x80` and you get `7 + 8 × 52 = 423` zero bits, just as in the standard.
 
@@ -58,7 +60,7 @@ I asked my agents to make [17 deliberate changes](cheat_examples/results.md) to 
 
 ## Run the notebook
 
-To try the interactive version, install Python 3.12 and [Verus](https://github.com/verus-lang/verus/blob/main/INSTALL.md). You don’t need any Python packages. From the repository root, check the Verus version and start the server.
+To edit cells and run your own checks, install Python 3.12 and [Verus](https://github.com/verus-lang/verus/blob/main/INSTALL.md). You don’t need any Python packages. From the repository root, check the Verus version and start the server.
 
 ```sh
 verus --version
@@ -160,6 +162,27 @@ python3 cheats.py --json sha256/sha256.rs
 </details>
 
 <details>
+<summary>Build and test the read-only site</summary>
+
+From a Git checkout with Verus on your path, run the following commands. Use a new output directory each time.
+
+```sh
+python3 server.py --export-site ../verus-site
+python3 -m http.server 8742 --bind 127.0.0.1 --directory ../verus-site
+```
+
+The export checks the bundled proof in a fresh in-memory store. It includes the recorded result, source links, dependencies and evidence. It skips the local database, agent requests and background searches for specification defects and removable lines. GitHub Pages serves the exported files from the root of the `gh-pages` branch. Rebuild and publish that branch after changing the proof or reader.
+
+In another terminal, test the export in Chrome.
+
+```sh
+npm install --prefix page/test
+node page/test/snapshot.mjs http://127.0.0.1:8742/
+```
+
+</details>
+
+<details>
 <summary>Run the browser checks in Google Chrome</summary>
 
 The checks edit the database. Start a server on a fresh, disposable database in one terminal. Fetch the crates first because one test waits for a counterexample.
@@ -197,7 +220,7 @@ Set `VERUS_NOTEBOOK_CLAUDE_CLI` to `ant` to require the API adapter or `claude` 
 
 | Source | Responsibility |
 | --- | --- |
-| [server.py](server.py), [store.py](store.py) | Local HTTP server and events, SQLite versions, byte-preserving export, result invalidation, proposals and notes |
+| [server.py](server.py), [store.py](store.py) | Read-only site export, local HTTP server and events, SQLite versions, byte-preserving export, result invalidation, proposals and notes |
 | [verus_reader.py](verus_reader.py), [vir_nodes.py](vir_nodes.py), [nodes.py](nodes.py) | Verus intermediate representation, expression trees, references, addresses, node edits and saved queries |
 | [verification.py](verification.py), [proof_queries.py](proof_queries.py) | Full and partial verification records, costs, assertions, evaluation, cursor context and individual deletion checks |
 | [requirements.py](requirements.py), [history.py](history.py) | Forward and reverse links, review, history, diffs and accepted text |

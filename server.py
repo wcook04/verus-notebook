@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The store over HTTP on this machine only, for the page and for agents.
+"""Serve the store locally, or export the bundled proof as a static reader.
 
   server.py [--port 8731] [--db sha256/store.db] [--verus verus]      fips.json and sha256.rs are read in if the store is empty
 """
@@ -315,10 +315,53 @@ class Handler(BaseHTTPRequestHandler):
         except Exception: traceback.print_exc()
 
 
+def export_site(destination, verus):
+    """Build a read-only site from the public inputs, never a user's saved database."""
+    import shutil
+    import subprocess
+
+    if destination.exists():
+        raise FileExistsError(f'Choose a new directory for the site: {destination}')
+    live = Live(':memory:', verus)
+    try:
+        store = live.store
+        n = store.start((HERE / 'sha256/sha256.rs').read_text(), json.loads((HERE / 'sha256/fips.json').read_text()))
+        store.check(n)
+        doc = live.document()
+        strict = (doc['run'] or {}).get('no_cheating') or {}
+        if not strict.get('ok') or 'recheck' in doc['states'].values():
+            raise Refused('A successful full --no-cheating run is required for publication.')
+        for i, item in doc['objects'].items():
+            if item['kind'] != 'passage':
+                item['about'] = live.about_now(i)
+    finally:
+        live.close()
+
+    # Only version-controlled browser assets and notices belong in the deployment.
+    files = subprocess.check_output(['git', 'ls-files', '-z', 'page', ':!page/test'], cwd=HERE).decode().split('\0')
+    destination.mkdir(parents=True)
+    for name in filter(None, files):
+        relative = Path(name).relative_to('page')
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(HERE / name, target)
+    for name in ('LICENSE', 'NOTICE'):
+        shutil.copyfile(HERE / name, destination / name)
+    (destination / '.nojekyll').touch()
+    (destination / 'document.json').write_text(json.dumps(doc, ensure_ascii=False, separators=(',', ':')))
+    page = destination / 'index.html'
+    html = page.read_text().replace('<html lang="en">', '<html lang="en" data-snapshot>')
+    page.write_text(html.replace('<title>Notebook</title>', '<title>A Verus notebook for SHA-256</title>'))
+    print(doc['run']['summary'], destination)
+
+
 def main():
     a = argparse.ArgumentParser(); a.add_argument('--port', type=int, default=8731); a.add_argument('--db', default=str(HERE / 'sha256/store.db'))
     a.add_argument('--verus', default=os.environ.get('VERUS', 'verus')); a.add_argument('--source', default=str(HERE / 'sha256/sha256.rs')); a.add_argument('--document', default=str(HERE / 'sha256/fips.json'))
+    a.add_argument('--export-site', type=Path, metavar='NEW_DIRECTORY', help='Export a static reader for the bundled proof and exit')
     o = a.parse_args()
+    if o.export_site:
+        return export_site(o.export_site, o.verus)
     # A second launch must not clear the running server's work locks or migrate its database.
     with ThreadingHTTPServer(('127.0.0.1', o.port), Handler) as server:
         live = Live(o.db, o.verus)

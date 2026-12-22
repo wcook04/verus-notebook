@@ -161,10 +161,12 @@ const foldsAreKept = EditorState.transactionFilter.of(tr => {
 
 // ---- The editor -----------------------------------------------------------------------------------------------------
 
-export function makeView({parent, text, label, nameAt, isHint, describe, complete, keys, margins, onChange, onMove, onFocus, onBlur}) {
+export function makeView({parent, text, label, readOnly = false, nameAt, isHint, describe, complete, keys, margins, onChange, onMove, onFocus, onBlur}) {
   const facts = factsField(nameAt);
   const chevron = open => { const e = document.createElement('span'); e.className = open ? 'chev open' : 'chev'; e.title = open ? 'Fold' : 'Unfold'; return e; };
   const view = new EditorView({parent, state: EditorState.create({doc: text, extensions: [
+    EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
+    readOnly ? EditorView.contentAttributes.of({tabindex: '0'}) : [],
     Prec.highest(keymap.of(keys)),
     lineNumbers(), foldGutter({markerDOM: chevron}), lintGutter(), highlightSpecialChars(), history(), drawSelection(), dropCursor(),
     codeFolding({

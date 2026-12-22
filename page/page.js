@@ -26,6 +26,10 @@ const eds = new Map();          // object id -> Editor
 let sel = null;                 // what is being looked at: {p, n} a phrase | {o} a cell | {o, c} a guarantee; with ask: true for questions
 let view = null;                // which query over the store is on the page: null the whole notebook | {kind: 'reqs'} | {kind: 'spec', of} | {kind: 'trusted'}
 let me = localStorage.getItem('reader-name') || '';
+// A code cell is one line until it is opened. The site starts with every cell closed, so the standard reads as a page; the local
+// notebook, where cells are edited, starts with them open. The choice is kept.
+let codeOpen = (localStorage.getItem('code') || (snapshot ? 'closed' : 'open')) === 'open';
+const DOCK = matchMedia('(min-width: 1100px)');   // from this width the explanation stands in its own column; below it, in a sheet at the foot
 
 const obj = id => doc && doc.objects[id];
 const shortName = id => { const n = obj(id)?.name || id; return n.replace(/^.*::/, ''); };
@@ -140,13 +144,11 @@ function KIND(o) {
   if (o.kind === 'type') return (t.match(/\b(struct|enum|trait|type)\b/) || ['', 'type'])[1];
   return o.kind;
 }
-function copyAddress(id, el) {
-  const url = `${location.origin}${location.pathname}?o=${id}`;
-  navigator.clipboard?.writeText(url).then(() => { el.classList.add('done'); setTimeout(() => el.classList.remove('done'), 900); }, () => {});
-}
 const FAILING = new Set(['failed', 'refuted']);
 const BAD = new Set(['failed', 'refuted', 'hollow']);
-const SIGNS = {proved: ['✓', 'Verified'], assumes: ['✓', 'Verified modulo trusted items'], recheck: ['*', 'Not yet verified'], failed: ['✗', 'Verification failed'], refuted: ['✗', 'Counterexample in the published function'], hollow: ['✗', 'Specification defect'], blocked: [' ', 'A dependency does not verify'], assumed: [' ', 'Accepted without proof']};
+const SIGNS = {proved: ['✓', 'Verified'], assumes: ['✓', 'Verified modulo trusted items'], recheck: ['*', 'Not yet verified'], failed: ['✗', 'Verification failed'], refuted: ['✗', 'Counterexample in the published function'], hollow: ['✗', 'Specification defect'], blocked: [' ', 'A dependency does not verify'], assumed: [' ', 'Accepted without proof'], draft: [' ', 'Not run']};
+
+const mark = (s, words = SIGNS[s]?.[1]) => h('span', {class: 'mark', 'data-state': s, title: words, role: 'img', 'aria-label': words}, '[', h('b', {text: SIGNS[s][0]}), ']');
 
 class Editor {
   constructor(id, draft) {
@@ -160,16 +162,19 @@ class Editor {
     this.verified = null;              // the last accepted text, including earlier sessions
     const o = this.o;
     this.base = {statement: o.statement, body: o.body};
-    this.prompt = h('div', {class: 'prompt'});
+    this.prompt = h('span', {class: 'prompt'});
+    this.row = h('button', {class: 'row', type: 'button', tabindex: '-1', 'aria-expanded': 'false', onclick: () => this.toggle()}, this.prompt,
+      h('code', {class: 'row__name'}, this.draft ? 'New cell' : breakable(listName(id))), h('span', {class: 'row__words'}, ...(this.draft ? [] : prose(rowWords(id)))),
+      h('span', {class: 'row__kind', text: this.draft ? '' : KIND(o)}), h('i', {class: 'row__chev', 'aria-hidden': 'true'}));
     this.input = h('div', {class: 'input'});
-    this.tools = h('div', {class: 'tools'}, ...(this.draft ? [] : [h('button', {class: 'meta', type: 'button', tabindex: '-1', title: 'Copy the address of this object', onclick: e => { e.stopPropagation(); copyAddress(id, e.currentTarget); }}, h('span', {text: KIND(o)}), h('code', {text: '#' + id})), h('i', {class: 'tools__rule', 'aria-hidden': 'true'})]), ...this.buttons());
+    this.tools = h('div', {class: 'tools'}, ...this.buttons());
     this.ctxCache = new Map();         // version:offset -> what /api/context said
     this.who = h('div', {class: 'who-here', hidden: true});
     this.out = h('div', {class: 'out', hidden: true});
     this.repl = h('div', {class: 'repl', hidden: true});
     this.foot = h('div', {class: 'foot'}, this.out, this.repl);
     this.wrap = h('div', {class: 'cell cell--code', 'data-id': id, 'data-cell': id, 'data-kind': o.kind, tabindex: '-1', role: 'group', 'aria-label': this.draft ? 'New cell' : fullName(id)},
-      h('div', {class: 'bar'}), this.prompt, h('div', {class: 'body'}, this.who, this.input, this.foot), this.tools);
+      h('div', {class: 'cell__head'}, this.row, this.tools), h('div', {class: 'body'}, this.who, this.input, this.foot));
     this.view = makeView({
       parent: this.input, readOnly: snapshot, text: this.base.statement + this.base.body, label: this.draft ? 'New cell' : fullName(id),
       nameAt: (t, a, b) => {
@@ -194,6 +199,7 @@ class Editor {
     this.view.contentDOM.addEventListener('mousedown', e => this.down(e));
     this.view.contentDOM.addEventListener('contextmenu', e => this.ask(e));
     this.view.contentDOM.addEventListener('click', e => this.click(e));
+    this.setOpen(codeOpen || !!this.draft);
     this.facts(); this.foldHints(); this.paint();
     if (o.claims?.length) {
       this.claims = o.claims.map(c => ({...c, epoch: c.stale ? -1 : this.epoch}));
@@ -206,12 +212,23 @@ class Editor {
   get focused() { return this.view.hasFocus; }
   dirty() { return !this.draft && this.text !== this.base.statement + this.base.body; }
   spot(a, b) { return new Spot(this.view, a, b); }
-  line(at) { const l = this.view.state.doc.lineAt(Math.min(at, this.view.state.doc.length)); return this.spot(l.from, l.to); }
   clause(key) { const c = clausesOf(this.view).find(c => c.key === key); return c ? this.spot(c.from, c.to) : null; }
 
+  setOpen(on) {
+    if (this.open === on) return;
+    this.open = on;
+    this.wrap.classList.toggle('is-open', on); this.row.setAttribute('aria-expanded', String(on));
+    if (on) measureSoon(this);
+    frame();
+  }
+  // Opening a cell explains it in the panel, unless the panel explains a phrase this cell is linked to: then the two are read together.
+  toggle() {
+    this.setOpen(!this.open);
+    if (this.open) pick(this.id); else if (sel?.o === this.id) dismiss();
+  }
   buttons() {
     const b = (title, icon, run) => { const e = h('button', {class: 'tool', type: 'button', title, 'aria-label': title, tabindex: '-1', onclick: ev => { ev.stopPropagation(); run(); }}); e.innerHTML = icon; return e; };
-    if (snapshot) return [b('Dependencies and assumptions', ICON.ask, () => this.askHere())];
+    if (snapshot) return [];
     const body = !this.draft && this.o.body && ['function', 'lemma'].includes(this.o.kind);
     return [b('Run  ⇧⏎', ICON.run, () => this.run()), ...(body ? [b(`Assert at the cursor  ${MAC ? '⌘' : 'Ctrl+'}I`, ICON.assert, () => this.assertHere())] : []), ...(this.draft ? [] : [b('Dependencies and questions', ICON.ask, () => this.askHere())]), b('Add a cell below', ICON.add, () => addBelow(this.id)), b('Delete this cell', ICON.remove, () => removeCell(this.id))];
   }
@@ -314,7 +331,7 @@ class Editor {
 
   // The state in the prompt, the green, who is here, and the output.
   paint() {
-    const s = this.draft ? (this.running ? 'recheck' : this.error ? 'failed' : 'draft') : stateOf(this.id) || '', [sign, words] = SIGNS[s] || (s === 'draft' ? [' ', 'Not run'] : []);
+    const s = this.draft ? (this.running ? 'recheck' : this.error ? 'failed' : 'draft') : stateOf(this.id) || '', [sign, words] = SIGNS[s] || [];
     this.wrap.dataset.state = s;
     if (s === 'recheck' && this.lastState !== 'recheck') { this.epoch++; if (this.claims.length && this.list_) queueMicrotask(() => { if (active === this.id) this.showRepl(); }); }
     this.lastState = s;
@@ -328,10 +345,12 @@ class Editor {
     }
     const far = this.draft ? {changed: 0, removed: 0} : differs(this.view);
     const key = JSON.stringify([s, words]);
-    if (key !== this.signKey) { this.signKey = key; this.prompt.replaceChildren(...(sign ? [h('span', {title: words, 'aria-label': words}, '[', h('b', {text: sign}), ']:')] : [])); }
+    if (key !== this.signKey) { this.signKey = key; this.prompt.replaceChildren(...(sign ? [mark(s)] : [])); if (BAD.has(s)) this.setOpen(true); }
     const w = live.working[this.id], wk = JSON.stringify(w || null);
-    if (wk !== this.wk) { this.wk = wk; this.who.hidden = !w; this.wrap.classList.toggle('held', !!w); this.who.replaceChildren(...(w ? [h('b', {text: w.by}), ' ', w.doing, w.of > 1 ? ` · attempt ${w.attempt} of ${w.of}` : ''] : [])); }
+    if (wk !== this.wk) { this.wk = wk; if (w) this.setOpen(true); this.who.hidden = !w; this.wrap.classList.toggle('held', !!w); this.who.replaceChildren(...(w ? [h('b', {text: w.by}), ' ', w.doing, w.of > 1 ? ` · attempt ${w.attempt} of ${w.of}` : ''] : [])); }
     const mine = live.proposals.filter(p => p.object === this.id);
+    if (mine.length > (this.proposed || 0)) this.setOpen(true);
+    this.proposed = mine.length;
     const evidence = !this.draft && live.compiles && s !== 'recheck' && !this.dirty() && this.sentVersion <= doc.version ? this.o : null;
     const ok = JSON.stringify([s, this.error, live.messages[this.id] || null, this.o.assumes, mine.map(p => p.id), mine.length ? doc.version : 0, far, this.comparing && this.text, this.evOpen || null]);
     if (ok !== this.outKey || this.evidence !== evidence) {
@@ -413,7 +432,7 @@ class Editor {
     if (snapshot) return;
     const on = active === this.id && this.wrap.classList.contains('editing') || this.repl.contains(document.activeElement);
     const p = on || this.claims.length ? this.place() : null;
-    if (!p && !this.repl.contains(document.activeElement)) { this.repl.hidden = !this.claims.length; if (!this.claims.length) return; }
+    if (!p && !this.repl.contains(document.activeElement)) { this.wrap.classList.remove('at-cursor'); this.repl.hidden = !this.claims.length; if (!this.claims.length) return; }
     if (!this.ask_) {
       this.ask_ = h('input', {class: 'repl__in', 'aria-label': 'Boolean expression to assert at this point', placeholder: 'boolean expression', spellcheck: 'false', autocomplete: 'off'});
       this.ask_.addEventListener('keydown', e => {
@@ -443,6 +462,7 @@ class Editor {
     if (p) { this.at = p.x; this.after_.textContent = p.after ? `after ${p.after}` : 'at the start of the body'; this.said_ = p.after; }
     this.row_.hidden = !on || !p && !this.repl.contains(document.activeElement);
     this.after_.hidden = this.ctx_.hidden = this.row_.hidden;
+    this.wrap.classList.toggle('at-cursor', !this.row_.hidden);   // on a wide window the context and the assertions take the panel's column
     this.note_.hidden = this.row_.hidden || this.claims.length > 0;
     this.repl.hidden = this.row_.hidden && !this.claims.length;
     if (p && !this.row_.hidden) this.loadContext(p.x);
@@ -530,7 +550,7 @@ class Editor {
       goals.length ? h('p', {class: 'ctx__h'}, h('code', {text: 'ensures'}), h('span', {text: ' · the postconditions, checked at each return'})) : null,
       h('ul', {class: 'ctx__goals'}, goals.map(k => {
         const v = settled ? k.verus : null;
-        return h('li', {'data-verus': v || ''}, h('button', {class: 'ctx__goal', type: 'button', title: 'Show this clause', onclick: () => { choose({o: this.id, c: k.key}, null, 'replace'); settle(() => { const r = rectsOf(clauseSpot(this.id, k.key))[0]; return r && (r.top < $('#top').offsetHeight + 40 || r.bottom > innerHeight - 40) ? r.top - innerHeight / 3 : 0; }); }},
+        return h('li', {'data-verus': v || ''}, h('button', {class: 'ctx__goal', type: 'button', title: 'Show this clause', onclick: () => showClause(this.id, k.key)},
           h('i', {'aria-hidden': 'true', title: v === 'verified' ? 'Verus verified this clause' : v || 'No result for this clause'}), h('code', {text: k.key}), k.words ? h('span', {text: k.words}) : code(clauseText(this.id, k))));
       })));
     el.open = WIDE.matches || !!this.ctxOpen;
@@ -552,23 +572,24 @@ class Editor {
   click(e) {
     if (e.ctrlKey || e.metaKey) return;
     const cl = e.target.closest('[data-clause]');
-    if (cl && phrasesFor(this.id, cl.dataset.clause).length) choose({o: this.id, c: cl.dataset.clause}, null, 'replace');
+    if (cl && phrasesFor(this.id, cl.dataset.clause).length) choose({o: this.id, c: cl.dataset.clause}, 'replace');
+    else if (snapshot) pick(this.id);
     else if (sel) dismiss();
   }
   ask(e) {
     e.preventDefault();
     const nm = e.target.closest('[data-obj]'), cl = e.target.closest('[data-clause]');
-    const at = this.view.posAtCoords({x: e.clientX, y: e.clientY}, false);
-    choose(nm ? {o: nm.dataset.obj, ask: true} : cl ? {o: this.id, c: cl.dataset.clause, ask: true} : {o: this.id, ask: true}, this.line(at));
+    choose(nm ? {o: nm.dataset.obj, ask: true} : cl ? {o: this.id, c: cl.dataset.clause, ask: true} : {o: this.id, ask: true});
   }
   // Puts the cursor in the body, opened, with the assertion row ready for typing.
   assertHere() {
+    this.setOpen(true);
     const S = this.base.statement.length, at = this.view.state.selection.main.head;
     if (!this.focused || at <= S) { unfold(this.view, [{from: S, to: this.text.length}]); const first = this.text.indexOf('\n', S + this.o.body.indexOf('{')) + 1; this.view.dispatch({selection: {anchor: this.view.state.doc.lineAt(Math.max(first, S + 1)).to}, scrollIntoView: true}); }
     this.view.focus(); activate(this.id, true); this.showRepl();
     requestAnimationFrame(() => this.ask_?.focus());
   }
-  askHere() { choose({o: this.id, ask: true}, this.line(this.focused ? this.view.state.selection.main.head : 0)); }
+  askHere() { choose({o: this.id, ask: true}); }
   // The arrow keys run on from cell to cell, as in Jupyter.
   leave(v, by) {
     const s = v.state.selection.main;
@@ -590,7 +611,7 @@ function outputView(ed, s) {
   else if (s === 'assumed' || s === 'blocked' || !s && ed.o.trusted) out.push(h('p', {class: 'quiet'}, ...stateView(id)));
   return out;
 }
-const WIDE = matchMedia('(min-width: 1500px)');   // the proof context stands beside the code from this width
+const WIDE = DOCK;   // the proof context stands beside the code from this width
 // Verus's own cost figures for an item.
 function costText(o) {
   const c = o.cost;
@@ -688,6 +709,7 @@ function refreshGreen() {
   for (const e of $$('[data-state-of]')) e.replaceChildren(...stateView(e.dataset.stateOf));
   for (const e of $$('[data-st]')) e.dataset.state = stateOf(e.dataset.st) || '';
   if (view?.kind === 'reqs') paintReqs();
+  paintStrip();
   paintToc(); paintTop(); paintEvidence();
 }
 
@@ -773,21 +795,20 @@ function paintTop() {
   // Where agents are working, one click away from anywhere.
   const agents = held.length ? h('button', {class: 'count held-count', type: 'button', onclick: () => goTo(held[(held.indexOf(active) + 1) % held.length])}, h('i', {'aria-hidden': 'true'}), `${list([...new Set(held.map(i => live.working[i].by))])} on ${held.length === 1 ? shortName(held[0]) : held.length + ' items'}`) : null;
   $('#counts').replaceChildren(...[agents, ...COUNTS.map(([words, cls, to]) => jump(n(to), words, cls, to))].filter(Boolean));
-  $('#kernel').replaceChildren(...(snapshot ? [h('span', {class: 'run-label', text: 'Recorded run'}), h('span', {class: 'run-result', text: 'Recorded · ' + words})] : [words]), h('i', {'aria-hidden': 'true'}));
+  const verdict = cut || verifierError || problem || !live.compiles ? 'failed' : busy ? 'recheck' : result ? (/\b0 errors/.test(result) ? 'proved' : 'failed') : null;
+  const [head, ...tail] = words.split(', ');
+  $('#kernel').replaceChildren(...[verdict && mark(verdict, words), h('span', {class: 'kernel__words'}, head, tail.length ? h('span', {class: 'kernel__rest', text: ', ' + tail.join(', ')}) : null)].filter(Boolean));
   const strict = run?.no_cheating;
   $('#kernel').title = [verifierError, run?.summary !== strict?.summary && run?.summary, strict && `verus --no-cheating · ${strict.error || strict.summary}`, `Version ${doc.version}. Open the run and the versions.`].filter(Boolean).join('\n');
   if (snapshot) $('#kernel').title = 'Recorded Verus run · ' + words;
   // The queries over the store that the page can show. The notebook is one of them.
-  const tab = (v, label, count, title) => h('button', {class: 'view' + (JSON.stringify(v) === JSON.stringify(view) ? ' is-on' : ''), type: 'button', role: 'tab', 'aria-selected': JSON.stringify(v) === JSON.stringify(view) ? 'true' : 'false', title, onclick: () => setView(v)}, label, count != null ? h('span', {class: 'num', text: count}) : null);
+  const tab = (v, label, count, title) => { const on = JSON.stringify(v) === JSON.stringify(view); return h('button', {class: 'view' + (on ? ' is-on' : ''), type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', title, onclick: () => setView(v)}, label, count != null ? h('span', {class: 'num', text: count}) : null); };
   $('#views').replaceChildren(...[
-    tab(null, 'Notebook', null, 'Every item in the store, in the order of the standard'),
-    phrasesOf().length ? tab({kind: 'reqs'}, 'Requirements', phrasesOf().length, 'Each linked phrase of the standard, the clause or definition it is linked to, and the result Verus gives for that item') : null,
-    root ? tab({kind: 'spec', of: root}, [h('span', {class: 'view__long', text: 'Specification of '}), h('span', {class: 'view__short', text: 'Spec of '}), h('code', {text: shortName(root)})], null, `${fullName(root)}, its specification dependencies and the items it takes on trust`) : null,
-    trustedCount ? tab({kind: 'trusted'}, 'Trusted', trustedCount, 'Axiomatic specifications, trusted types and definitions, and uses of assume or admit') : null,
+    tab(null, 'Notebook', null, 'The standard, with the code under each section'),
+    phrasesOf().length ? tab({kind: 'reqs'}, 'Requirements', phrasesOf().length, 'Every linked phrase of the standard, what it is linked to, and the result Verus gives') : null,
+    root ? tab({kind: 'spec', of: root}, 'Specification', null, `${fullName(root)}, its specification dependencies and the items it takes on trust`) : null,
+    trustedCount ? tab({kind: 'trusted'}, 'Trusted', trustedCount, 'What the proof takes on trust') : null,
   ].filter(Boolean));
-  // What is proved, and modulo what, in the bar.
-  const st = root ? stateView(root) : [];
-  $('#claim').replaceChildren(...(root ? [h('button', {class: 'claim', type: 'button', title: `Go to ${fullName(root)}`, onclick: () => goTo(root)}, h('code', {text: shortName(root)}), ' ', ...st.map(x => typeof x === 'string' ? x.toLowerCase() : (x.firstChild && (x.firstChild.nodeValue = x.firstChild.nodeValue.replace(/^./, c => c.toLowerCase())), x)))] : []));
   paintView();
 }
 
@@ -836,7 +857,7 @@ function paintView() {
     if (!e) continue;
     if (c.head || c.title) { close(); head = c; any = false; }
     let on = true;
-    if (c.claim) { e.hidden = !!ids && !(view.kind === 'spec' && view.of === c.claim); if (e.hidden) hiddenKeys.add(c.key); continue; }
+    if (c.claim) { e.hidden = !!ids; if (e.hidden) hiddenKeys.add(c.key); continue; }
     if (ids) {
       if (c.code) on = !!c.draft || ids.has(c.code);
       else if (c.passages) {
@@ -857,22 +878,15 @@ function paintView() {
   if (view?.kind === 'reqs') paintReqs(); else $('#reqs').replaceChildren();
   if (!ids) bar.replaceChildren();
   else if (view.kind === 'reqs') {
-    const ps = Object.values(doc.objects).filter(o => o.kind === 'passage'), root = rootOf(), cl = root ? obj(root).clauses : [];
-    const linked = new Set(phrasesOf().flatMap(({f}) => f.to.filter(t => t.object === root && t.clause).map(t => t.clause)));
-    const coverage = doc.coverage;
-    bar.replaceChildren(h('p', {}, coverage ? `${coverage.linked} of ${coverage.requirements} requirements have trace links. ${coverage.assumed_requirements.length} rely on assumptions. ${coverage.unlinked_requirements.length} are unstated.` : 'Each linked phrase of the standard, its clause or definition, and the Verus result for that item.'),
-      h('span', {class: 'viewbar__n', text: `${ps.filter(p => p.phrases.length).length}/${ps.length} sentences${cl.length ? ` · ${cl.filter(c => linked.has(c.key)).length}/${cl.length} ${shortName(root)} clauses and bindings` : ''} linked`}),
-      h('button', {class: 'viewbar__x', type: 'button', onclick: () => setView(null), text: 'Whole notebook'}));
+    const coverage = doc.coverage, n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    bar.replaceChildren(h('h1', {text: 'Requirements'}), h('p', {}, 'Every linked phrase of the standard, what it is linked to, and what Verus says about it. ',
+      coverage ? `${coverage.linked} of ${coverage.requirements} requirements are linked. ${n(coverage.assumed_requirements.length, 'relies', 'rely')} on an assumption.` : ''));
   }
   else {
-    const all = Object.values(doc.objects).filter(o => o.kind !== 'passage'), shown = all.filter(o => ids.has(o.id));
-    const total = all.reduce((k, o) => k + linesOf(o.statement + o.body), 0), read = shown.reduce((k, o) => k + linesOf(view.kind === 'spec' && ['function', 'lemma'].includes(o.kind) ? o.statement : o.statement + o.body), 0);
-    const trusted = shown.filter(isTrusted).length;
-    const parts = view.kind === 'spec'
-      ? [h('code', {text: fullName(view.of)}), ' and its specification dependencies. ', trusted ? `${trusted} trusted item${trusted === 1 ? '' : 's'} in this view. ` : '', 'Function bodies and proofs are folded.']
-      : [`${shown.filter(o => o.attrs?.includes('trusted')).length} of ${trusted} items carry `, h('code', {text: '#[verus::trusted]'}), '. ',
-        ...(strict ? [h('code', {text: 'verus --no-cheating'}), ' · ', strict.error || strict.summary] : [])];
-    bar.replaceChildren(h('p', {}, ...parts), h('span', {class: 'viewbar__n', text: `${shown.length} of ${all.length} items · ${read.toLocaleString('en-GB')} of ${total.toLocaleString('en-GB')} lines`}), h('button', {class: 'viewbar__x', type: 'button', onclick: () => setView(null), text: 'Whole notebook'}));
+    const all = Object.values(doc.objects).filter(o => o.kind !== 'passage'), shown = all.filter(o => ids.has(o.id)), trusted = shown.filter(isTrusted).length;
+    bar.replaceChildren(...(view.kind === 'spec'
+      ? [h('h1', {text: 'Specification'}), h('p', {}, 'What you would read to know what ', nameLink(view.of), ` claims: ${shown.length} of the ${all.length} items, ${trusted} of them trusted. Function bodies and proofs are folded.`)]
+      : [h('h1', {text: 'Trusted'}), h('p', {}, `The ${trusted} items the proof takes on trust. `, ...(strict ? ['Verus ran with ', h('code', {text: '--no-cheating'}), ', which restricts where a proof can introduce an assumption.'] : []))]));
   }
   document.documentElement.style.setProperty('--top-h', $('#top').offsetHeight + 'px');
   fitMaths($('#doc')); frame();
@@ -899,6 +913,28 @@ function reqOf(f) {
   const ids = f.to.map(t => t.object).filter(obj);
   return REQ.find(([kind, test]) => test(ids) || kind === 'assumed' && f.to.some(t => t.relation === 'assumed'))[0];
 }
+const REQ_ORDER = ['fails', 'recheck', 'ok', 'none', 'assumed'];  // as the page lists them
+const REQ_SAYS = {fails: 'linked to an item that does not verify', recheck: 'linked to an item Verus is verifying', assumed: 'assumed', ok: 'linked to verified items', none: 'linked to definitions only'};
+// The standard as a strip: one tick for each linked phrase, in order, under its section number. A tick goes to its phrase.
+function paintStrip() {
+  const el = $('#strip');
+  if (!el || !doc) return;
+  const all = phrasesOf(), key = JSON.stringify([doc.version, all.map(({f}) => reqOf(f))]);
+  if (key !== paintStrip.key || !el.firstChild) {
+    paintStrip.key = key;
+    const secs = [];
+    for (const x of all) { if (secs[secs.length - 1]?.[0].p.section !== x.p.section) secs.push([]); secs[secs.length - 1].push(x); }
+    const legend = REQ_ORDER.map(k => [k, all.filter(({f}) => reqOf(f) === k).length]).filter(([, n]) => n)
+      .map(([k, n]) => h('span', {class: 'strip__key'}, h('i', {class: 'tick', 'data-req': k}), `${n} ${REQ_SAYS[k]}`));
+    const say = h('p', {class: 'strip__say'}, legend), quiet = () => say.replaceChildren(...legend);
+    el.replaceChildren(h('div', {class: 'strip__row', role: 'group', 'aria-label': `The ${all.length} linked phrases of the standard, in order`, onmouseleave: quiet}, secs.map(xs => h('div', {class: 'strip__sec'},
+      h('div', {class: 'strip__ticks'}, xs.map(({p, f, n}) => h('button', {class: 'tick', type: 'button', tabindex: '-1', 'data-req': reqOf(f), 'data-tick': `${p.id}|${n}`, 'aria-label': f.text, onclick: () => goPhrase(p.id, n),
+        onmouseenter: () => say.replaceChildren(h('span', {class: 'strip__on'}, h('span', {class: 'num', text: p.section}), ' ', saidOf(f)))}))),
+      h('span', {class: 'strip__n', 'aria-hidden': 'true', text: xs[0].p.section})))), say);
+  }
+  const on = sel?.p != null && sel.n != null ? `${sel.p}|${sel.n}` : '';
+  for (const t of $$('[data-tick]', el)) t.classList.toggle('is-on', t.dataset.tick === on);
+}
 let reqOnly = null;  // the result the table is narrowed to, or null
 function paintReqs() {
   const box = $('#reqs'), all = phrasesOf();
@@ -906,10 +942,9 @@ function paintReqs() {
   if (key === paintReqs.key && box.firstChild) return;
   paintReqs.key = key;
   const count = k => all.filter(({f}) => reqOf(f) === k).length;
-  const SAYS = {fails: 'linked to an item that does not verify', recheck: 'linked to an item Verus is verifying', assumed: 'assumed', ok: 'linked to verified items', none: 'linked to definitions only'};
   const filters = h('div', {class: 'reqs__filters', role: 'group', 'aria-label': 'Narrow by result'},
     h('button', {class: 'reqf' + (reqOnly ? '' : ' is-on'), type: 'button', onclick: () => { reqOnly = null; paintReqs(); }}, `${all.length} linked phrases`),
-    ...REQ.filter(([k]) => count(k)).map(([k]) => h('button', {class: 'reqf' + (reqOnly === k ? ' is-on' : ''), type: 'button', 'data-req': k, onclick: () => { reqOnly = reqOnly === k ? null : k; paintReqs(); }}, h('i', {'aria-hidden': 'true'}), `${count(k)} ${SAYS[k]}`)));
+    ...REQ_ORDER.filter(count).map(k => h('button', {class: 'reqf' + (reqOnly === k ? ' is-on' : ''), type: 'button', 'data-req': k, onclick: () => { reqOnly = reqOnly === k ? null : k; paintReqs(); }}, h('i', {class: 'tick', 'data-req': k, 'aria-hidden': 'true'}), `${count(k)} ${REQ_SAYS[k]}`)));
   // Consecutive phrases of one section that are linked to the same things, in any order, share a row.
   const groups = [];
   for (const {p, f, n} of all) {
@@ -952,8 +987,9 @@ function paintReqs() {
       });
       return h('li', {class: 'reqt', 'data-st': id, 'data-state': stateOf(id) || ''},
         h('div', {class: 'reqt__head'},
+          h('span', {class: 'reqt__rel', text: relates(it.relation)}),
           h('button', {class: 'lk mono', type: 'button', 'data-name': id}, parts.flatMap((s, i) => [...(s.length < 26 ? [h('span', {class: 'reqt__seg', text: s})] : s.split(/(?<=_)/).flatMap((w, j) => j ? [h('wbr'), w] : [w])), ...(i < parts.length - 1 ? ['::', h('wbr')] : [])])),
-          h('span', {class: 'reqt__role', text: [it.relation, it.clause ? null : KIND(o)].filter(Boolean).join(' · ')})),
+          h('span', {class: 'reqt__role', text: it.clause ? '' : KIND(o)})),
         h('div', {class: 'reqt__stated'}, stated));
     };
     // The result is the worst among the linked items Verus gives a result for. A definition has none.
@@ -962,7 +998,7 @@ function paintReqs() {
     // A row of definitions has no result from Verus. It says so, or says that a trusted specification uses one of them.
     const held = worst ? null : g.to.map(t => t.object).find(i => obj(i).trusted);
     rows.push(h('tr', {class: 'req', 'data-req': g.kind},
-      h('td', {class: 'req__said'}, g.said.map(({p, n, f}) => h('button', {class: 'req__phrase', type: 'button', title: 'Read this phrase in its sentence', onclick: () => openPhrase(p.id, n)}, f.text))),
+      h('td', {class: 'req__said'}, g.said.map(({p, n, f}) => h('button', {class: 'req__phrase', type: 'button', title: 'Read this phrase in its sentence', onclick: () => openPhrase(p.id, n)}, h('span', {class: 'uln'}, saidOf(f))))),
       h('td', {class: 'req__to'}, h('ul', {}, items.map(target))),
       worst || held ? h('td', {class: 'req__state n-state' + (worst ? '' : ' req__state--none'), 'data-state-of': worst || held}, ...stateView(worst || held))
         : h('td', {class: 'req__state req__state--none', text: g.to.length === 1 ? 'Definition: no verification result' : 'Definitions: no verification result'})));
@@ -971,7 +1007,7 @@ function paintReqs() {
   const bare = Object.values(doc.objects).filter(o => o.kind === 'passage' && !o.phrases.length).sort((a, b) => (at.get(a.id) ?? 1e9) - (at.get(b.id) ?? 1e9));
   box.replaceChildren(filters,
     h('table', {class: 'reqs__table'},
-      h('thead', {}, h('tr', {}, h('th', {scope: 'col', text: 'Phrase of the standard'}), h('th', {scope: 'col', class: 'reqs__mid'}, h('div', {class: 'reqs__cols'}, h('span', {text: 'Item in the store'}), h('span', {text: 'Clause or definition'}))), h('th', {scope: 'col', text: 'Verus result'}))),
+      h('thead', {}, h('tr', {}, h('th', {scope: 'col', text: 'Phrase of the standard'}), h('th', {scope: 'col', class: 'reqs__mid'}, h('div', {class: 'reqs__cols'}, h('span', {text: 'Linked to'}), h('span', {text: 'What it says'}))), h('th', {scope: 'col', text: 'Result'}))),
       h('tbody', {}, rows)),
     ...(bare.length && !reqOnly ? [h('section', {class: 'reqs__bare'}, h('h2', {text: `${bare.length} ${bare.length === 1 ? 'sentence has' : 'sentences have'} no linked phrase`}),
       h('ul', {}, bare.map(p => h('li', {}, h('span', {class: 'num', text: `§${p.section}`}), ' ', h('button', {class: 'req__phrase', type: 'button', title: 'Read this sentence in the notebook', onclick: () => openPhrase(p.id, null)}, p.text)))))] : []));
@@ -981,7 +1017,7 @@ function paintReqs() {
 function fromReqs(next) {
   history.replaceState({...history.state, y: scrollY, active, view}, '');
   view = null; paintTop.key = null; paintTop();
-  sel = next; anchor = null; boxAt = null;
+  sel = next;
   history.pushState({sel, active, view}, '', address());
   $('#back').hidden = false; $('#back').textContent = 'Back to Requirements'; cameFrom = null;
   renderBox();
@@ -990,6 +1026,7 @@ function openPhrase(pid, n) { fromReqs(n == null ? {p: pid} : {p: pid, n}); show
 function openFromReqs(id) {
   const e = cellEl(id);
   if (!e) return;
+  eds.get(id)?.setOpen(true);
   fromReqs(eds.has(id) && !eds.get(id).draft ? {o: id} : null);
   activate(id);
   settle(() => { const q = e.getBoundingClientRect(), top = $('#top').offsetHeight; return q.top - top - Math.max(16, Math.min(innerHeight / 4, (innerHeight - top - q.height) / 2)); });
@@ -1000,7 +1037,7 @@ function setView(v, how = 'push') {
   if (JSON.stringify(v) === JSON.stringify(view)) return;
   const keep = active && cellEl(active), y0 = keep?.getBoundingClientRect().top;
   if (how === 'push') history.replaceState({...history.state, y: scrollY, active, view}, '');
-  view = v; box(false); sel = sel?.o && !sel.ask ? sel : null;
+  view = v; sel = sel?.o && !sel.ask && v?.kind !== 'reqs' ? sel : null;
   if (how === 'push') history.pushState({sel, active, view}, '', address());
   paintTop.key = null; paintTop();
   // The cell in hand stays where it was on screen when it is still on the page; otherwise the view starts at its top.
@@ -1075,43 +1112,76 @@ function renderDoc() {
   }
   for (const e of [...main.children]) if (!seen.has(e)) e.remove();
   for (const [id, ed] of eds) if (!seen.has(ed.wrap)) { ed.view.destroy(); eds.delete(id); }
+  alignRows();
   renderToc();
   paintView.key = null; if (doc) paintView();
   paintEvidence.key = null; paintEvidence();
   fitMaths(main);
 }
-function textCell(c) {
-  const id = c.key, body = h('div', {class: 'body'});
-  if (c.title) body.append(h('h2', {text: c.title}));
-  else { if (c.head) body.append(h('h2', {}, h('span', {class: 'num', text: c.passages[0].section}), c.passages[0].heading || '')); body.append(...c.passages.map(p => passageView(p))); }
-  return h('div', {class: 'cell cell--text', 'data-cell': id, tabindex: '-1', role: 'group'}, h('div', {class: 'bar'}), h('div', {class: 'prompt'}), body);
+// The names of a run of cells share one column. Where one of them is too long for a column, every sentence of the run goes under its name.
+function alignRows() {
+  let run = [];
+  const end = () => {
+    const long = Math.max(0, ...run.map(e => $('.row__name', e).textContent.length));
+    for (const e of run) { e.classList.toggle('is-stacked', long > 23); e.style.setProperty('--name', `${Math.max(16, long)}ch`); }
+    run = [];
+  };
+  for (const c of cells) if (c.code) run.push(eds.get(c.code).wrap); else if (c.head || c.title || c.claim) end();
+  end();
 }
+function textCell(c) {
+  const body = h('div', {class: 'body'});
+  if (c.title) body.append(h('h2', {text: c.title}));
+  else { if (c.head) body.append(h('h2', {}, ...headingOf(c.passages[0]))); body.append(...c.passages.map(p => passageView(p))); }
+  return h('div', {class: 'cell cell--text', 'data-cell': c.key, tabindex: '-1', role: 'group'}, body);
+}
+// FIPS 180-4 names the hash functions in the headings of sections 5.1.1, 5.2.1 and 5.3.3, and says what the section is about in the heading above.
+const ABOVE = {'5.1': 'Padding the Message', '5.2': 'Parsing the Message', '5.3': 'Setting the Initial Hash Value'};
+const above = p => /FIPS 180-4/.test(doc.source || '') && ABOVE[p.section.replace(/\.\d+$/, '')] || '';
+const whole = t => (t || '').replace(/SHA-(?=\d)/g, 'SHA\u2011');  // the name of a hash function stays on one line
+const headingOf = p => [h('span', {class: 'num', text: p.section}), h('span', {}, whole(above(p) || p.heading), above(p) ? h('span', {class: 'h2__sub', text: whole(p.heading)}) : null)];
 
 // The first cell: the top-level item's contract as its named clauses, its verification state and the trusted items it is
 // verified modulo. Everything in it is read from the store; a clause goes to its line in the item's own cell.
 const clauseRole = c => ({given: 'requires', then: 'ensures', name: 'let'})[c.role] || c.role;
 function claimCell(c) {
   const id = c.claim, o = obj(id), doc_ = o.statement.split('\n').map(l => l.match(/^\s*\/\/\/\s?(.*)$/)).filter(Boolean).map(m => m[1]).join(' ').trim();
-  const row = k => h('button', {class: 'cl', type: 'button', 'data-claim-clause': k.key, onclick: () => { goTo(id); choose({o: id, c: k.key}, null, 'replace'); settle(() => { const r = rectsOf(clauseSpot(id, k.key))[0]; return r && (r.top < $('#top').offsetHeight + 40 || r.bottom > innerHeight - 40) ? r.top - innerHeight / 3 : 0; }); }}, h('code', {text: k.key}), h('span', {}, ...prose(k.words, id)));
-  const groups = ['requires', 'ensures', 'let'].map(role => [role, o.clauses.filter(k => clauseRole(k) === role)]).filter(([, ks]) => ks.length);
   // The sections of the standard with a phrase linked to this clause. Each goes to its phrase.
   const std = k => {
     const secs = new Map();
     for (const t of k.standard || []) { const p = obj(t.passage); if (p?.phrases[t.phrase] && !secs.has(p.section)) secs.set(p.section, t); }
-    return h('span', {class: 'cl__std'}, [...secs].map(([sec, t]) => h('button', {class: 'sec-chip', type: 'button', title: `Section ${sec}: “${obj(t.passage).phrases[t.phrase].text}”`, onclick: () => goPhrase(t.passage, t.phrase)}, '§' + sec)));
+    return [...secs].map(([sec, t]) => h('button', {class: 'sec-chip', type: 'button', title: `Section ${sec}: “${obj(t.passage).phrases[t.phrase].text}”`, onclick: () => goPhrase(t.passage, t.phrase)}, '§' + sec));
   };
+  const row = k => h('div', {class: 'cl'}, h('button', {class: 'cl__say', type: 'button', 'data-claim-clause': k.key, onclick: () => showClause(id, k.key)}, h('span', {}, ...prose(k.words, id)), ' ', h('code', {}, breakable(k.key))), ...std(k));
+  const SAYS = {requires: 'The caller has to establish', ensures: 'Then the function guarantees', let: 'Names used above'};
+  const groups = ['requires', 'ensures', 'let'].map(role => [role, o.clauses.filter(k => clauseRole(k) === role)]).filter(([, ks]) => ks.length);
+  const link = (doc.source || '').match(/https?:\S+$/)?.[0], source = (doc.source || '').replace(/\.?\s*https?:\S+$/, '');
   const body = h('div', {class: 'body claimed'},
-    snapshot ? h('div', {class: 'claimed__doc snapshot-links'},
-      h('button', {type: 'button', class: 'btn', text: 'Try the padding example', onclick: () => goPhrase('5.1.1-b', 3)}),
-      h('a', {class: 'lk', href: repository, text: 'GitHub'}), 'Read-only') : null,
-    h('h1', {}, h('code', {text: fullName(id)}), h('span', {class: 'n-state', 'data-state-of': id}, ...stateView(id))),
-    doc_ ? h('p', {class: 'claimed__doc'}, ...prose(doc_, id)) : null,
-    h('dl', {class: 'claimed__clauses'}, groups.flatMap(([title, ks]) => [h('dt', {text: title}), h('dd', {}, ks.flatMap(k => [row(k), std(k)]))])),
-    h('div', {class: 'claimed__side'},
-      o.assumes.length ? h('p', {class: 'claimed__trust'}, h('span', {class: 'claimed__k', text: 'trusted items'}), ...joinNodes(o.assumes.filter(obj).map(a => nameLink(a, listName(a))))) : null,
+    h('header', {class: 'intro'},
+      h('h1', {text: snapshot ? 'A Verus notebook for SHA-256' : doc.title || 'Notebook'}),
+      snapshot ? h('p', {class: 'intro__say'}, 'Click a phrase in the SHA-256 standard to see which lines of the proof you’d have to read to check it. The standard is NIST’s ', h('a', {class: 'whole', href: link, text: 'FIPS 180-4'}), '. The code is adapted from RustCrypto, and Verus, a verifier for Rust, has checked the proof.')
+        : source ? h('p', {class: 'intro__say'}, link ? h('a', {href: link, target: '_blank', rel: 'noopener', text: source}) : source) : null,
+      snapshot ? h('p', {class: 'intro__acts'}, h('button', {type: 'button', class: 'btn btn--main', text: 'Try the padding example', onclick: () => goPhrase('5.1.1-b', 3)}), h('a', {class: 'btn', href: repository, text: 'View on GitHub'})) : null,
+      h('div', {class: 'strip', id: 'strip'})),
+    h('section', {class: 'contract'},
+      h('h2', {text: 'What is proved'}),
+      h('p', {class: 'contract__of'}, h('button', {class: 'lk mono', type: 'button', 'data-name': id}, breakable(fullName(id))), h('span', {class: 'n-state', 'data-state-of': id}, ...stateView(id))),
+      doc_ ? h('p', {class: 'claimed__doc'}, ...prose(doc_, id)) : null,
+      ...groups.map(([role, ks]) => h('div', {class: 'clauses', 'data-role': role}, h('h3', {}, SAYS[role], ' ', h('code', {text: role})), ks.map(row))),
       h('div', {class: 'claimed__ev', id: 'evidence'}),
-      h('p', {class: 'claimed__acts'}, h('button', {class: 'btn', type: 'button', onclick: () => goTo(id), text: 'Go to its cell'}), h('button', {class: 'btn', type: 'button', onclick: () => setView({kind: 'spec', of: id}), text: 'Read only its specification'}))));
-  return h('div', {class: 'cell cell--text cell--claim', 'data-cell': c.key, tabindex: '-1', role: 'group', 'aria-label': `What is verified: ${fullName(id)}`}, h('div', {class: 'bar'}), h('div', {class: 'prompt'}), body);
+      o.assumes.length ? h('details', {class: 'trust'}, h('summary', {text: `Trusted items it relies on (${o.assumes.length})`}), ...trustView(id)) : null,
+      (doc.outside || []).length ? h('details', {class: 'trust claimed__scope'}, h('summary', {text: `Scope of this proof (${doc.outside.length} points)`}), h('ul', {class: 'n-list'}, doc.outside.map(t => h('li', {}, ...prose(t))))) : null),
+    h('p', {class: 'code-all'}, 'The standard follows, with the code under each section. ', h('button', {class: 'lk', type: 'button', 'data-code-all': ''})));
+  return h('div', {class: 'cell cell--text cell--claim', 'data-cell': c.key, tabindex: '-1', role: 'group', 'aria-label': `What is proved: ${fullName(id)}`}, body);
+}
+// Every code cell open, or every one a line.
+function paintCodeAll() { for (const b of $$('[data-code-all]')) { b.textContent = codeOpen ? 'Hide all code' : 'Show all code'; b.setAttribute('aria-pressed', String(codeOpen)); } }
+function setCodeOpen(on) {
+  const at = nearest(), e = at && cellEl(at), y = e?.getBoundingClientRect().top;
+  codeOpen = on; localStorage.setItem('code', on ? 'open' : 'closed');
+  for (const ed of eds.values()) if (!ed.draft) ed.setOpen(on);
+  paintCodeAll();
+  if (e && scrollY) settle(() => e.getBoundingClientRect().top - y);
 }
 // What was run on the store as a whole, each line with the place that shows it. Read from the document; nothing is counted here
 // that the store does not send.
@@ -1139,9 +1209,7 @@ function paintEvidence() {
   if (ex?.contracts) row(['specification checks'], `${ex.findings} findings, ${ex.undecided} undecided`, cycle(os.filter(o => o.findings?.length || o.undecided?.length).map(o => o.id), 'checks'), 'Go to the next item with a finding');
   if (cov) row(['requirements'], `${cov.linked} of ${cov.requirements} linked, ${cov.assumed_requirements.length} assumed`, () => setView({kind: 'reqs'}), 'Open Requirements');
   if (ranges) row(['deletable proof'], `${N(ranges)} ranges, each checked alone`, cycle(withRanges.map(o => o.id), 'unneeded'), 'Go to the next item with a range Verus verifies it without');
-  const outside = doc.outside || [];
-  box.replaceChildren(h('dl', {class: 'evrs'}, rows),
-    outside.length ? h('details', {class: 'trust claimed__scope'}, h('summary', {text: `Scope of this proof · ${outside.length} statements`}), h('ul', {class: 'n-list'}, outside.map(t => h('li', {}, ...prose(t))))) : null);
+  box.replaceChildren(h('h3', {text: 'How it was checked'}), h('dl', {class: 'evrs'}, rows));
 }
 const busyNow = () => !!doc && (stale.size > 0 || Object.values(live.states).includes('recheck'));
 
@@ -1200,25 +1268,94 @@ function goPhrase(p, n) {
   if (view) setView(null);
   const e = phraseEl(p, n), was = nearest();
   if (!e) return;
-  choose({p, n}, e);
+  choose({p, n});
   if (was) { cameFrom = was; $('#back').hidden = false; $('#back').textContent = `Back to ${placeName(was)}`; }
-  settle(() => { const r = e.getBoundingClientRect(); return r.top < $('#top').offsetHeight + 40 || r.bottom > innerHeight - 40 ? r.top - innerHeight / 3 : 0; });
+  bringPhrase();
 }
-
-const codeWord = text => text.length < 18 || !text.includes('_') ? h('code', {text}) : h('code', {}, ...text.split(/(?<=_)/).flatMap((w, i) => i ? [h('wbr'), w] : [w]));
+// The phrase in hand, on screen: clear of the bar and, in a narrow window, of the sheet that explains it.
+const sheet = () => !DOCK.matches && !$('#box').hidden ? $('#side').offsetHeight : 0;
+function bringPhrase() {
+  const was = sel;
+  settle(() => {
+    const r = sel === was && sel?.p && rectsOf(phraseEl(sel.p, sel.n))[0], e = r && phraseEl(sel.p, sel.n).getBoundingClientRect(), top = $('#top').offsetHeight, foot = innerHeight - sheet();
+    return e && (e.top < top + 24 || Math.min(e.bottom, e.top + 120) > foot - 24) ? (near(phraseEl(sel.p, sel.n), e, foot - top) ?? e.top - Math.min(200, (foot - top) * 0.3)) - top : 0;
+  });
+}
+// A phrase close under its section's heading is shown with it: the heading stands at the top of the window.
+function near(el, e, room) {
+  const cells = $$('#doc > .cell'), at = cells.indexOf(el.closest('.cell'));
+  const top = cells.slice(0, at + 1).findLast(c => c.querySelector('h2'))?.querySelector('h2').getBoundingClientRect().top;
+  return top != null && e.bottom - top < room * 0.6 ? top - 34 : null;
+}
+// The next or the last linked phrase of the standard.
+function stepPhrase(by) {
+  const all = phrasesOf(), at = all.findIndex(x => x.p.id === sel?.p && x.n === sel?.n), next = all[(at + by + all.length) % all.length];
+  if (!next) return;
+  if (view) setView(null);
+  choose({p: next.p.id, n: next.n}, 'replace');
+  $('#back').hidden = true;
+  bringPhrase();
+}
+// The lines of code that a clause is, with the panel left as it is.
+function showClause(id, key) {
+  const keep = !!sel?.p && !sel.ask;
+  goTo(id, null, keep);
+  if (!keep) choose({o: id, c: key}, 'replace');
+  settle(() => { const r = rectsOf(clauseSpot(id, key))[0]; return r && (r.top < $('#top').offsetHeight + 40 || r.bottom > innerHeight - sheet() - 40) ? r.top - (innerHeight - sheet()) / 3 : 0; }, 6);
+}
+// A name stays whole. One too long for its line moves to the next, and only a name longer than a whole line breaks, after :: or _.
+const breakable = text => text.split(/(?<=::|_)/).flatMap((w, i) => i ? [h('wbr'), w] : [w]);
+// The standard's own notation, which a doc comment can only spell out: 2^64, H_0(N), H(n), ROTR^n(x). It is set as the standard sets it.
+// Anything Rust would read as code (==, ::, a call, an index, a long name with _) is left as code.
+const NOTATION = /^(?:[HM]\(\w\)|H\(\w-1\)|[A-Z]_\w+(?:\(\w\))?|(?=.*(?:\^|[A-Z]_\w\())(?!.*(?:==|::|&|\[|[a-z]_\w)).+)$/;
+function notation(text) {
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(/([HM])(?:_(\w+))?\((\w)(-1)?\)|([A-Z])_(\w+)\b|(\w+)\^(\w+)|\|\||\b[A-Za-z]\b/g)) {
+    out.push(text.slice(at, m.index)); at = m.index + m[0].length;
+    if (m[1]) out.push(h('i', {text: m[1]}), m[2] ? h('sub', {text: m[2]}) : null, h('sup', {text: `(${m[3]}${m[4] ? '−1' : ''})`}));
+    else if (m[5]) out.push(h('i', {text: m[5]}), h('sub', {text: m[6]}));
+    else if (m[7]) out.push(m[7], h('sup', {text: m[8]}));
+    else out.push(m[0] === '||' ? '‖' : h('i', {text: m[0]}));
+  }
+  out.push(text.slice(at));
+  return h('span', {class: 'fm'}, out);
+}
+const codeWord = text => NOTATION.test(text) ? notation(text) : /\s/.test(text) ? h('code', {class: 'ex', text}) : h('code', {class: 'w'}, breakable(text));
 // A sentence about code: words between backticks, and anything written as code (a_b, x.len(), self.state@), are set as code.
 function prose(text, id) {
   const out = [];
+  const plain = t => {
+    let at = 0;
+    t = t.replace(/FIPS 180-4/g, 'FIPS\u00a0180\u20114').replace(/'/g, '’').replace(/ <= /g, ' ≤ ').replace(/ >= /g, ' ≥ ');
+    for (const m of t.matchAll(/\b(\d+)\^(\d+)|([Σσ])(\d)(\{\d+\})\((\w)\)|ℓ/g)) {
+      out.push(t.slice(at, m.index), h('span', {class: 'fm'}, m[1] ? [m[1], h('sup', {text: m[2]})] : m[3] ? [m[3], h('sub', {text: m[4]}), h('sup', {text: m[5]}), '(', h('i', {text: m[6]}), ')'] : 'ℓ'));
+      at = m.index + m[0].length;
+    }
+    out.push(t.slice(at));
+  };
   text.split('`').forEach((part, i) => {
     if (i % 2) return out.push(codeWord(part));
+    part = part.replace(i ? /([\s(])"/g : /(^|[\s(])"/g, '$1“').replace(/"/g, '”');
     let at = 0;
-    for (const m of part.matchAll(/[A-Za-z_]\w*(?:\.\w+)*(?:\(\))?@?/g)) {
-      if (!/[_.@(]/.test(m[0])) continue;
-      out.push(part.slice(at, m.index), codeWord(m[0])); at = m.index + m[0].length;
+    for (const m of part.matchAll(/(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*(?:\.\w+)*(?:\(\))?@?/g)) {
+      if (!/[_.@(:]/.test(m[0])) continue;
+      plain(part.slice(at, m.index)); out.push(codeWord(m[0])); at = m.index + m[0].length;
     }
-    out.push(part.slice(at));
+    plain(part.slice(at));
   });
   return out;
+}
+// A cell's line is one sentence of its doc comment: the first that says what the item is. A sentence that only places it ("Section 5.1.1
+// for whole bytes.", "sha2 `soft.rs`.") gives way to the next, and the section the cell stands in is not named again.
+function rowWords(id) {
+  const i = cells.findIndex(c => c.code === id), sec = cells.slice(0, Math.max(0, i)).findLast(c => c.passages?.length)?.passages[0].section;
+  const said = firstDocParagraph(id).match(/(?:`[^`]*`|[^`.]|\.(?!\s|$))+(?:\.|$)/g)?.map(x => x.trim()).filter(Boolean) || [];
+  const places = x => /^Section [\d.]+\d\b[^:,]*\.$/.test(x) || x.split(/\s+/).length < 4;
+  let text = said.find((x, k) => k === said.length - 1 || !places(x)) || '';
+  const m = text.match(/^Section ([\d.]*\d)(?:, |: | )(?=\S)/);
+  if (m && m[1] === sec) { text = text.slice(m[0].length); text = text[0].toUpperCase() + text.slice(1); }
+  return text;
 }
 
 // Cells being written that Verus has not read yet. They stay on this computer until they run.
@@ -1270,6 +1407,7 @@ function step(key, by, edit, codeOnly) {
 let lastD = 0;
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p' && !e.shiftKey && !e.altKey) { e.preventDefault(); openFind(); return; }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && sel?.p && sel.n != null && !sel.ask && !e.metaKey && !e.ctrlKey && !e.altKey && !e.target.closest('.cm-editor, input, select, dialog')) { e.preventDefault(); stepPhrase(e.key === 'ArrowRight' ? 1 : -1); return; }
   if (!e.target.classList?.contains('cell') || e.metaKey || e.ctrlKey || e.altKey) { if (e.key === 'Escape' && !e.defaultPrevented) dismiss(); return; }
   const key = e.target.dataset.cell, ed = eds.get(key), does = f => { e.preventDefault(); f(); };
   if (e.key === 'ArrowDown' || e.key === 'j') does(() => step(key, 1));
@@ -1301,15 +1439,16 @@ function renderToc() {
   const out = [];
   let ul = null;
   for (const c of cells) {
-    if (c.claim) out.push(h('li', {}, h('button', {class: 'toc__sec toc__claim', type: 'button', 'data-go': c.key}, h('code', {text: shortName(c.claim)}))));
+    if (c.claim) out.push(h('li', {}, h('button', {class: 'toc__sec toc__claim', type: 'button', 'data-go': c.key}, 'What is proved')));
     else if (c.head || c.title) {
       ul = h('ul');
-      const name = c.title ? [c.title] : [h('span', {class: 'num', text: c.passages[0].section}), c.passages[0].heading || ''];
+      const name = c.title ? [c.title] : [h('span', {class: 'num', text: c.passages[0].section}), h('span', {text: whole(above(c.passages[0]) || c.passages[0].heading)})];
       out.push(h('li', {}, h('button', {class: 'toc__sec', type: 'button', 'data-go': c.key}, ...name), ul));
     } else if (c.code && !c.draft && ul) ul.append(h('li', {}, h('button', {class: 'toc__name', type: 'button', 'data-go': c.code, title: fullName(c.code)}, h('i', {'aria-hidden': 'true'}), h('span', {text: listName(c.code)}))));
   }
   $('#toc').replaceChildren(h('ul', {class: 'toc__top'}, ...out));
-  paintToc();
+  whereAmI.key = null;
+  paintToc(); paintCodeAll();
 }
 function paintToc() {
   for (const e of $$('#toc .toc__name')) { const s = stateOf(e.dataset.go) || ''; if (e.dataset.state !== s) e.dataset.state = s; const w = live.working[e.dataset.go]?.by || ''; if ((e.dataset.by || '') !== w) e.dataset.by = w; }
@@ -1325,11 +1464,12 @@ function whereAmI() {
   whereAmI.key = key;
   let sec = null;
   for (const c of cells) { if (c.head || c.title || c.claim) sec = c; if (c.key === key) break; }
-  const c = cells.find(c => c.key === key), item = c?.code && !c.draft, name = !sec ? [] : sec.claim ? [h('code', {text: shortName(sec.claim)})] : [sec.title || (item ? sec.passages[0].section : `${sec.passages[0].section} ${sec.passages[0].heading || ''}`.trim())];
-  $('#goto .here').replaceChildren(...name, ...(item ? [h('i', {text: '›'}), h('code', {text: listName(c.code)})] : []));
-  const toc = $('#toc'), mark = c?.code ? key : sec?.key;
+  const c = cells.find(c => c.key === key);
+  const toc = $('#toc'), here = c?.code ? key : sec?.key;
   let on = null;
-  for (const t of $$('[data-go]', toc)) { const is = t.dataset.go === mark; t.classList.toggle('is-here', is); if (is) on = t; }
+  for (const t of $$('[data-go]', toc)) { const is = t.dataset.go === here; t.classList.toggle('is-here', is); if (is) on = t; }
+  // Only the section on screen lists its items.
+  for (const li of $$('.toc__top > li', toc)) li.classList.toggle('is-open', !!on && li.contains(on));
   if (on && toc.clientHeight) { const r = on.getBoundingClientRect(), q = toc.getBoundingClientRect(); if (r.top < q.top + 40 || r.bottom > q.bottom - 40) toc.scrollTop += r.top - q.top - q.height / 3; }
 }
 
@@ -1340,24 +1480,25 @@ function nearest() {
   if (r && r.bottom > top && r.top < innerHeight) return active;
   return cells.find(c => { const q = $(`.cell[data-cell="${CSS.escape(c.key)}"]`)?.getBoundingClientRect(); return q && q.bottom > top + 40; })?.key;
 }
-const placeName = key => { const c = cells.find(c => c.key === key); return !c ? 'where you were' : c.claim ? 'the contract' : c.code ? c.draft ? 'the new cell' : shortName(c.code) : c.title || `${c.passages[0].section} ${c.passages[0].heading || ''}`.trim(); };
+const placeName = key => { const c = cells.find(c => c.key === key); return !c ? 'where you were' : c.claim ? 'the start' : c.code ? c.draft ? 'the new cell' : shortName(c.code) : c.title || `${c.passages[0].section} ${above(c.passages[0]) || c.passages[0].heading || ''}`.trim(); };
 function goTo(key, from, keep) {
-  const e = $(`.cell[data-cell="${CSS.escape(key)}"]`);
+  const e = cellEl(key), ed = eds.get(key);
   if (!e) return;
   if (hiddenKeys.has(key)) setView(null);
-  const was = from || nearest(), y = scrollY, r = e.getBoundingClientRect(), far = r.top < $('#top').offsetHeight || r.bottom > innerHeight;
-  // A name pressed in the box of a phrase goes to that item and the box stays, so the phrase and what states it are read together.
-  if (!keep) box(false);
+  ed?.setOpen(true);
+  const was = from || nearest(), y = scrollY, r = e.getBoundingClientRect(), far = r.top < $('#top').offsetHeight || r.bottom > innerHeight - sheet();
+  // A name pressed in the explanation of a phrase goes to that item and the explanation stays, so the phrase and what states it are read together.
+  const next = keep ? sel : ed && !ed.draft ? {o: key} : null;
   if (far && was && was !== key) {
     history.replaceState({...history.state, y, active: was}, '');
-    if (!keep) sel = eds.has(key) && !eds.get(key).draft ? {o: key} : null;
+    sel = next;
     history.pushState({sel, active: key, view}, '', address());
     cameFrom = was;
-    if (!keep) { $('#back').hidden = false; $('#back').textContent = `Back to ${placeName(was)}`; }
-  }
+    $('#back').hidden = false; $('#back').textContent = `Back to ${placeName(was)}`;
+  } else { sel = next; history.replaceState({...history.state, sel, active: key, view}, '', address()); }
   activate(key);
-  settle(() => { const q = e.getBoundingClientRect(), top = $('#top').offsetHeight; return q.top - top - Math.max(16, Math.min(innerHeight / 4, (innerHeight - top - q.height) / 2)); });
-  frame();
+  settle(() => { const q = e.getBoundingClientRect(), top = $('#top').offsetHeight, room = innerHeight - sheet() - top; return q.top - top - Math.max(16, Math.min(room / 4, (room - q.height) / 2)); });
+  renderBox(); frame();
 }
 // Once the place is on screen again there is nowhere to go back to.
 function home() {
@@ -1381,7 +1522,7 @@ function openFind() {
     const rank = x => { const n = x.name.toLowerCase(), i = n.indexOf(q); return !q ? 1 : n === q || n.endsWith('::' + q) ? 0 : i === 0 ? 1 : i > 0 ? 2 : x.words.toLowerCase().includes(q) ? 3 : 9; };
     shown = all.map(x => [rank(x), x]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).slice(0, 60).map(([, x]) => x);
     hit = Math.min(hit, Math.max(0, shown.length - 1));
-    ul.replaceChildren(...shown.map((x, i) => h('li', {class: 'toc__name' + (i === hit ? ' is-on' : ''), 'data-state': x.state || '', 'data-i': i}, h('i', {'aria-hidden': 'true'}), h('b', {text: x.name}), h('span', {text: x.words}))));
+    ul.replaceChildren(...shown.map((x, i) => h('li', {class: (i === hit ? 'is-on' : '') + (x.kind ? ' is-section' : ''), 'data-i': i}, h('b', {text: x.name}), x.kind ? null : h('span', {}, ...prose(x.words)))));
     $('.is-on', ul)?.scrollIntoView({block: 'nearest'});
   };
   const go = i => { dlg.close(); if (shown[i]) goTo(shown[i].key); };
@@ -1391,7 +1532,9 @@ function openFind() {
   dlg.onclick = e => { if (e.target === dlg) dlg.close(); };
   draw(); dlg.showModal(); input.focus();
 }
-$('#goto').addEventListener('click', openFind);
+$('#goto').addEventListener('click', openFind); $('#goto kbd').textContent = MAC ? '⌘P' : 'Ctrl P';
+$('#title').addEventListener('click', () => { if (view) setView(null); dismiss(); $('#back').hidden = true; scrollTo({top: 0, behavior: 'instant'}); });
+$('#doc').addEventListener('click', e => { if (e.target.closest('[data-code-all]')) setCodeOpen(!codeOpen); });
 $('#kernel').addEventListener('click', () => { if (doc) openRuns(); });
 
 // What a name is, beside it while the pointer rests there.
@@ -1426,11 +1569,9 @@ function passageView(p, numbered) {
     e.append(...typeset(p.text.slice(at, s.a)));
     const ph = h('span', {class: 'ph', 'data-p': p.id, 'data-n': s.n, tabindex: '0', role: 'button'}, typeset(p.text.slice(s.a, s.b)));
     ph.classList.toggle('ph--eq', !!ph.querySelector('.eq, .hex'));
-    const to = s.f.to.filter(t => t.object && obj(t.object));
-    ph.title = to.length ? to.map(t => t.clause ? `${shortName(t.object)}, clause ${t.clause}` : `${KIND(obj(t.object))} ${shortName(t.object)}`).join('\n') : 'No clause or definition is linked to this phrase';
-    ph.addEventListener('click', ev => { ev.preventDefault(); choose({p: p.id, n: s.n, ask: ev.ctrlKey || undefined}, ph); });
-    ph.addEventListener('contextmenu', ev => { ev.preventDefault(); choose({p: p.id, n: s.n, ask: true}, ph); });
-    ph.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); choose({p: p.id, n: s.n}, ph); } });
+    ph.addEventListener('click', ev => { ev.preventDefault(); choose({p: p.id, n: s.n, ask: ev.ctrlKey || undefined}); if (!DOCK.matches) bringPhrase(); });
+    ph.addEventListener('contextmenu', ev => { ev.preventDefault(); choose({p: p.id, n: s.n, ask: true}); });
+    ph.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); choose({p: p.id, n: s.n}); if (!DOCK.matches) bringPhrase(); } });
     e.append(ph);
     at = s.b;
   }
@@ -1438,8 +1579,8 @@ function passageView(p, numbered) {
   // A full stop alone under a formula on its own line says nothing; it is kept for reading aloud and copying.
   const last = e.lastChild;
   if (last?.nodeType === 3 && /^\s*[.,:;]\s*$/.test(last.nodeValue) && last.previousSibling?.classList?.contains('ph--eq')) last.replaceWith(h('span', {class: 'stop', text: last.nodeValue}));
-  e.addEventListener('contextmenu', ev => { if (!ev.target.closest('.ph')) { ev.preventDefault(); choose({p: p.id, ask: true}, e); } });
-  e.addEventListener('click', ev => { if (ev.ctrlKey && !ev.target.closest('.ph')) { ev.preventDefault(); choose({p: p.id, ask: true}, e); } });
+  e.addEventListener('contextmenu', ev => { if (!ev.target.closest('.ph')) { ev.preventDefault(); choose({p: p.id, ask: true}); } });
+  e.addEventListener('click', ev => { if (ev.ctrlKey && !ev.target.closest('.ph')) { ev.preventDefault(); choose({p: p.id, ask: true}); } });
   return e;
 }
 function proposalView(p) {
@@ -1500,14 +1641,12 @@ function withName(where, then) {
 // ---- What is being looked at, and the address ---------------------------------------------------------------------------
 
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
-let anchor = null;         // what the open box stands beside
 let hover = null;          // {p, n} | {o, c}: what the pointer is on
-let boxAt = null;          // the open box's place, relative to the first rectangle of its anchor
 
-function choose(next, el, how = 'push') {
+function choose(next, how = 'push') {
   for (const k of Object.keys(next)) if (next[k] === undefined || next[k] === false) delete next[k];
   const same = sel && JSON.stringify(sel) === JSON.stringify(next);
-  anchor = el || null; boxAt = null;
+  if (next.o && next.c) eds.get(next.o)?.setOpen(true);
   if (!same) {
     if (how === 'push') history.replaceState({...history.state, y: scrollY, active}, '');
     sel = next;
@@ -1517,10 +1656,13 @@ function choose(next, el, how = 'push') {
 }
 function dismiss() {
   if (!sel) return;
-  sel = null; anchor = null; boxAt = null;
+  sel = null;
   history.replaceState({sel, active, view}, '', address());
   renderBox();
 }
+// An item in the panel. A phrase that is linked to it keeps the panel, so its explanation is read beside its code.
+function pick(id) { if (!(sel?.p && !sel.ask && linkedTo(sel).has(id))) choose({o: id}, 'replace'); }
+const linkedTo = s => new Set(s?.p != null && s.n != null ? (obj(s.p)?.phrases[s.n]?.to || []).map(t => t.object) : []);
 function address() {
   const q = new URLSearchParams();
   if (sel?.p) { q.set('p', sel.p); if (sel.n != null) q.set('n', sel.n); }
@@ -1543,94 +1685,9 @@ function readAddress() {
 const phraseEl = (p, n) => $(`.ph[data-p="${CSS.escape(p)}"][data-n="${n}"]`);
 const clauseSpot = (id, key) => key ? eds.get(id)?.clause(key) : null;
 const rectsOf = x => x ? [...x.getClientRects()].filter(r => r.width || r.height) : [];
-function findAnchor() {
-  if (anchor?.isConnected && !(anchor instanceof Node && $('#box').contains(anchor))) return anchor;
-  if (!sel) return null;
-  if (sel.p) return sel.n != null ? phraseEl(sel.p, sel.n) : $(`.passage[data-passage="${CSS.escape(sel.p)}"]`);
-  return clauseSpot(sel.o, sel.c) || eds.get(sel.o)?.line(0);
-}
+// ---- Both ends of a link --------------------------------------------------------------------------------------------------
 
-// ---- The lines: from a phrase of the standard to the lines of code that state it -----------------------------------------
-
-function colourOf(id, key) {
-  const s = stateOf(id);
-  if (BAD.has(s) && (live.messages[id] || []).some(m => m.clause === key)) return 'no';
-  return OK.has(s) ? 'ok' : 'plain';
-}
-function pairsFor(s) {
-  if (!s || !doc || s.ask) return [];
-  const out = [];
-  if (s.p != null && s.n != null) {
-    const a = phraseEl(s.p, s.n), f = obj(s.p)?.phrases[s.n];
-    if (!a || !f) return [];
-    for (const t of f.to) {
-      const ed = t.object && !hiddenKeys.has(t.object) && eds.get(t.object);
-      if (ed) out.push({a, b: clauseSpot(t.object, t.clause) || ed.line(nameLine(ed)), colour: colourOf(t.object, t.clause), label: t.clause ? `${shortName(t.object)}: ${t.clause}` : shortName(t.object), aLabel: f.text});
-    }
-  } else if (s.o && s.c) {
-    const b = clauseSpot(s.o, s.c);
-    if (b) for (const {p, n, f} of phrasesFor(s.o, s.c)) { const a = phraseEl(p.id, n); if (a) out.push({a, b, colour: colourOf(s.o, s.c), label: s.c, aLabel: f.text}); }
-  }
-  return out;
-}
-// Where an object says its own name, rather than the sentence above it.
-function nameLine(ed) { const m = new RegExp(`\\b(?:fn|struct|type|trait|enum|const)\\s+${shortName(ed.id).replace(/[^\w]/g, '')}\\b`).exec(ed.text); return m ? m.index : 0; }
-
-let drawn = [], kept = new Map();
-function drawLines() {
-  const svg = $('#lines'), ends = $('#ends'), now = new Map(), paths = [], labels = [], seen = new Set();
-  drawn = [];
-  const main = $('#doc').getBoundingClientRect(), head = $('#top').offsetHeight;
-  const off = r => r.bottom < head ? -1 : r.top > innerHeight ? 1 : 0, far = 700;
-  // Drawn against the window as it is now, and laid in the page at this scroll offset: until the next drawing they move with the page.
-  svg.style.top = `${scrollY}px`;
-  // Every line runs down the empty margin to the right of the cells, so it never crosses a word or a prompt.
-  const gx = Math.min(innerWidth - 10, main.right - parseFloat(getComputedStyle($('#doc')).paddingRight) / 2);
-  for (const L of [...pairsFor(sel), ...pairsFor(hover)]) {
-    const ar = rectsOf(L.a), br = rectsOf(L.b);
-    if (!ar.length || !br.length) continue;
-    const A = ar[ar.length - 1], B = br[0], ao = off(A), bo = off(B);
-    if (ao && bo) continue;
-    const block = L.a.matches?.('.ph--eq');
-    // An end outside the window is drawn well past the edge, so no gap opens there between two drawings.
-    const ay = ao ? (ao < 0 ? -far : innerHeight + far) : block ? (A.top + A.bottom) / 2 : A.bottom + 1, ax = A.right + (block ? 2 : 0);
-    const by = bo ? (bo < 0 ? -far : innerHeight + far) : (B.top + B.bottom) / 2, bx = Math.max(...br.filter(r => Math.abs(r.top - B.top) < 3).map(r => r.right)) + 7;
-    const pts = [...(ao ? [[gx, ay]] : [[ax, ay], [gx, ay]]), ...(bo ? [[gx, by]] : [[gx, by], [bx, by]])];
-    const id = pts.map(p => p.map(Math.round).join()).join(' ') + L.colour;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    drawn.push({ax, ay, bx, by, gx, off: ao || bo, colour: L.colour});
-    // A line keeps its element from frame to frame, so it draws itself once and then only follows the page.
-    const key = [L.colour, paths.length, sel ? JSON.stringify(sel) : ''].join('|');
-    const g = kept.get(key) || document.createElementNS('http://www.w3.org/2000/svg', 'g');
-    if (!g.firstChild) g.append(document.createElementNS('http://www.w3.org/2000/svg', 'path'), document.createElementNS('http://www.w3.org/2000/svg', 'circle'));
-    g.setAttribute('class', 'ln ' + L.colour);
-    g.firstChild.setAttribute('d', rounded(pts, 11)); g.firstChild.setAttribute('pathLength', '1');
-    g.lastChild.setAttribute('cx', bx); g.lastChild.setAttribute('cy', by); g.lastChild.setAttribute('r', bo ? 0 : 3);
-    now.set(key, g); paths.push(g);
-    // While the box of that phrase stays in the window, the box is the name of the phrase and its way back.
-    if (bo || ao && !$('#box.is-away:not([hidden])')) labels.push({y: ao || bo, text: ao ? `“${L.aLabel}”` : L.label, prose: !!ao, to: ao ? L.a : L.b});
-  }
-  kept = now;
-  if (paths.length !== svg.childElementCount || paths.some((p, i) => svg.children[i] !== p)) svg.replaceChildren(...paths);
-  const key = JSON.stringify(labels.map(l => [l.y, l.text])) + gx;
-  if (key === drawLines.key) return;
-  drawLines.key = key;
-  // Where lines leave the window: the names at their far ends, one under another.
-  // A name at the far end of a line stands clear of the box when the box reaches that edge of the window.
-  const bx = $('#box'), br = bx.hidden ? null : bx.getBoundingClientRect();
-  const clear = side => br && br.right > gx - 40 && br.left < gx && (side < 0 ? br.top < head + 60 : br.bottom > innerHeight - 60) ? innerWidth - br.left + 8 : innerWidth - gx + 8;
-  ends.replaceChildren(...[-1, 1].map(side => h('div', {class: 'ends__side ' + (side < 0 ? 'ends--top' : 'ends--bottom'), style: `right:${clear(side)}px`}, labels.filter(l => l.y === side).map(l => h('button', {class: 'end' + (l.prose ? ' end--prose' : ''), type: 'button', text: l.text, onclick: () => goEnd(l.to)})))));
-}
-function goEnd(to) {
-  const cell = (to instanceof Spot ? to.view.dom : to).closest('.cell').dataset.cell, was = nearest();
-  history.replaceState({...history.state, y: scrollY, active}, '');
-  history.pushState({sel, active: cell, view}, '', address());
-  if (was) { cameFrom = was; $('#back').hidden = false; $('#back').textContent = `Back to ${placeName(was)}`; }
-  settle(() => rectsOf(to)[0].top - innerHeight / 3);
-}
-
-// Both ends of every line are lit: amber for what is chosen, a quieter wash under the pointer.
+// What is chosen is marked at both ends, in the standard and in the code: yellow for what is chosen, a quieter wash under the pointer.
 function light() {
   for (const e of $$('#doc .ph.lit, #doc .ph.hov')) e.classList.remove('lit', 'hov');
   const on = new Map(), put = (id, cls, key) => { if (!on.has(id)) on.set(id, {lit: new Set(), hov: new Set()}); on.get(id)[cls].add(key); };
@@ -1642,99 +1699,15 @@ function light() {
     } else if (s.o && s.c) { put(s.o, cls, 'c:' + s.c); for (const {p, n} of phrasesFor(s.o, s.c)) phraseEl(p.id, n)?.classList.add(cls); }
   }
   for (const ed of eds.values()) { const x = on.get(ed.id) || {lit: new Set(), hov: new Set()}; tellLit(ed.view, x.lit, x.hov); }
+  const linked = linkedTo(sel);
+  for (const ed of eds.values()) ed.wrap.classList.toggle('is-linked', linked.has(ed.id));
+  paintStrip();
 }
 
-// ---- The box: one at a time, beside the phrase that was clicked, as an annotation on Genius --------------------------------
-
-const hits = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-function placeBox() {
-  const el = $('#box');
-  if (el.hidden) return;
-  const ar = rectsOf(findAnchor());
-  if (!ar.length) { el.hidden = true; return; }
-  const first = ar[0], last = ar[ar.length - 1], head = $('#top').offsetHeight;
-  if (boxAt) {
-    // While it stays open it moves with what it stands beside, and grows without covering it.
-    // Once that has left the window the box stays, at the edge it left by, with a way back to it.
-    const away = last.bottom < head + 4 || first.top > innerHeight - 4;
-    el.classList.toggle('is-away', away);
-    // While a phrase is selected its box is whole and in the window: it keeps the height it opened with, and it stops at the bar or at
-    // the foot of the window while its phrase moves on.
-    const ht = el.offsetHeight, lo = head + 8, hi = innerHeight - 8 - ht, kept = v => Math.max(lo, Math.min(v, hi));
-    const want = boxAt.above ? first.top - 10 - ht : first.top + boxAt.dy;
-    let y = kept(want);
-    // Stopped at an edge with its phrase sliding under it: it goes to the other side of the phrase while there is room there.
-    if (y !== want && !boxAt.side && !boxAt.over && y < last.bottom + 4 && y + ht > first.top - 4) {
-      const other = boxAt.above ? last.bottom + 8 : first.top - 10 - ht;
-      if (other >= lo && other <= hi) y = other;
-    }
-    // On the other side it comes up in place, in the window from its first frame.
-    const turned = y !== kept(want), was = turned !== !!boxAt.turned && el.getBoundingClientRect().top;
-    putBox(el, Math.max(8, Math.min(first.left + boxAt.dx, innerWidth - 8 - el.offsetWidth)), turned ? y : want, head);
-    if (was !== false) {
-      boxAt.turned = turned;
-      if (Math.abs(was - el.getBoundingClientRect().top) > 2 && !matchMedia('(prefers-reduced-motion: reduce)').matches) el.animate([{opacity: 0.15}, {opacity: 1}], {duration: 160, easing: 'ease-out'});
-    }
-    return;
-  }
-  const em = parseFloat(getComputedStyle(el).fontSize), main = $('#doc').getBoundingClientRect();
-  const left = Math.max(8, main.left + 8), right = Math.min(innerWidth - 8, main.right - 34);
-  const avoid = [...ar]; for (const L of pairsFor(sel)) avoid.push(...rectsOf(L.a), ...rectsOf(L.b));
-  el.style.maxHeight = '';
-  el.classList.remove('is-away');
-  const text = findAnchor() instanceof Element && findAnchor().closest('.passage'), cands = [], bw = Math.min(38 * em, right - left);
-  if (text) { const r = text.getBoundingClientRect(); cands.push({x: r.right + 1.6 * em, y: last.top - 0.4 * em, w: right - r.right - 1.6 * em, side: true}); }
-  else if (sel.o && sel.ask && !sel.c && !(anchor instanceof Element)) { const r = eds.get(sel.o)?.input.getBoundingClientRect(); const w = Math.min(30 * em, right - left); if (r) cands.push({x: Math.max(left, r.right - w - 8), y: Math.max(r.top, head) + 2.6 * em, w, corner: true}); }
-  else if (sel.o) cands.push({x: last.right + 2 * em, y: first.top - 0.4 * em, w: right - last.right - 2 * em, side: true});
-  cands.push({x: first.left - 0.6 * em, y: last.bottom + 0.5 * em, w: bw}, {x: first.left - 0.6 * em, y: first.top - 10, w: bw, above: true});
-  let pick = null;
-  for (const c of cands) {
-    if (c.w < 17 * em) continue;
-    el.style.maxWidth = `${Math.floor(Math.min(c.w, 40 * em))}px`;
-    const w = el.offsetWidth, ht = el.offsetHeight, x = c.side ? c.x : Math.max(left, Math.min(c.x, right - w)), y = c.above ? c.y - ht : c.side ? Math.max(head + 8, Math.min(c.y, innerHeight - 8 - ht)) : c.y;
-    const r = {left: x, top: y, right: x + w, bottom: y + ht};
-    if (c.corner) { pick = {...c, x: Math.min(right - w, Math.max(left, c.x + c.w - w)), y}; break; }
-    if (avoid.some(q => hits(r, q)) || last.bottom > 0 && first.top < innerHeight && (r.bottom > innerHeight - 8 || r.top < head + 4)) continue;
-    pick = {...c, x, y}; break;
-  }
-  if (!pick) {
-    el.style.maxWidth = `${Math.floor(bw)}px`;
-    // No place holds the whole box clear of the phrase. With room for it above or below the phrase (a narrow window), it opens there
-    // at the height of that room, and keeps that height for as long as the phrase is selected: what it holds scrolls inside it.
-    const ht = el.offsetHeight, below = innerHeight - last.bottom - 16, above = first.top - head - 16, room = Math.max(below, above);
-    if (room >= Math.min(ht, 14 * em)) {
-      if (room < ht) el.style.maxHeight = `${Math.floor(room)}px`;
-      const x = Math.max(left, Math.min(first.left - 0.6 * em, right - el.offsetWidth));
-      pick = below >= above ? {x, y: last.bottom + 0.5 * em} : {x, y: Math.max(head + 8, first.top - 10 - el.offsetHeight), above: true};
-    } else {
-      // A phrase as tall as the window (the table of constants) leaves no such room. The box keeps its full height and stands whole
-      // in the window at the right of the column, where a table or a short last line has no text.
-      const y = below >= above ? last.bottom + 0.5 * em : first.top - 10 - ht;
-      pick = {x: Math.max(left, right - el.offsetWidth), y: Math.max(head + 8, Math.min(y, innerHeight - 8 - ht)), over: true};
-    }
-  }
-  boxAt = {dx: pick.x - first.left, dy: pick.y - first.top, side: !!pick.side, above: !!pick.above, over: !!pick.over};
-  putBox(el, pick.x, pick.y, head);
-}
-// The box's place in the page, from its place in the window now. It is laid out there and sticks at the bar and at the foot of the
-// window, so the browser moves it with the page and holds it at the edges without the script.
-function putBox(el, x, y, head) {
-  const layer = el.parentElement, all = `${document.body.offsetHeight}px`;
-  if (layer.style.height !== all) layer.style.height = all;
-  const top = `${head + 8}px`;
-  if (el.style.top !== top) { el.style.top = top; el.style.bottom = '8px'; }
-  const ml = Math.round(x), mt = Math.round(y + scrollY);
-  if (Math.abs(parseFloat(el.style.marginLeft) - ml) >= 1 || !el.style.marginLeft) el.style.marginLeft = `${ml}px`;
-  if (!(Math.abs(parseFloat(el.style.marginTop) - mt) < 2)) el.style.marginTop = `${mt}px`;
-}
-
-// A box taller than its room scrolls inside; its foot fades while there is more below.
-function cutMark() { const el = $('#box'); if (!el.hidden) el.classList.toggle('is-cut', el.scrollHeight - el.scrollTop - el.clientHeight > 6); }
-$('#box').addEventListener('scroll', cutMark, {passive: true});
 let framing = 0;
 function frame() {
   if (framing) return;
-  framing = requestAnimationFrame(() => { framing = 0; placeBox(); cutMark(); drawLines(); home(); whereAmI(); });
+  framing = requestAnimationFrame(() => { framing = 0; document.documentElement.style.setProperty('--top-h', $('#top').offsetHeight + 'px'); home(); whereAmI(); });
 }
 addEventListener('scroll', frame, {passive: true});
 new ResizeObserver(frame).observe($('#doc'));
@@ -1877,7 +1850,7 @@ function reviewView(id) {
 }
 const VIOLATED = 'Counterexample: a run of the published function returns a value that does not satisfy this ensures clause.';
 const RANK = ['failed', 'refuted', 'blocked', 'hollow', 'recheck', 'assumed', '', 'assumes', 'proved'];
-const noteBy = row => [row.by, row.at && rel(row.at)].filter(Boolean).join(' · ');
+const noteBy = row => row.by === 'Notebook annotations' ? '' : [row.by, row.at && rel(row.at)].filter(Boolean).join(' · ');
 function noteView(row, credit = true) {
   const old = row.stale || stale.has(row.object);
   const under = [credit && noteBy(row), old && 'written for an earlier text'].filter(Boolean).join(' · ');
@@ -1885,78 +1858,136 @@ function noteView(row, credit = true) {
     h('p', {}, ...prose(row.text)),
     under ? h('p', {class: 'n-note__by', text: under}) : null);
 }
+// The relation of a phrase to what it is linked to, read from the phrase (the words are defined in ANNOTATION_TERMS.md, section 6).
+const RELATES = {states: 'Stated by', specialises: 'Stated for a narrower case by', 'implied by': 'Implied by', defines: 'Defined by', assumed: 'Assumed in'};
+const relates = r => RELATES[r] || 'Linked to';
+// One clause: its sentence, then its code with its name and the way to its line.
+function clauseBlock(id, c, ...more) {
+  const role = clauseRole(c), text = clauseText(id, c);
+  return h('div', {class: 'bx-clause'},
+    c.words ? h('p', {class: 'n-sent'}, ...prose(c.words)) : null,
+    h('div', {class: 'bx-code'},
+      h('p', {class: 'bx-name'}, h('span', {}, h('span', {class: 'reqt__kw', text: role}), ' ', h('code', {class: 'bx-key'}, breakable(c.key))), h('button', {class: 'lk bx-go', type: 'button', text: 'Show in code', onclick: () => showClause(id, c.key)})),
+      exprView(text.startsWith(role + ' ') ? text.slice(role.length + 1) : text, id)), ...more);
+}
+// A definition or a whole item: the first paragraph of its doc comment, and its text on request.
+function definitionBlock(id, open, ...more) {
+  const words = firstDocParagraph(id), whole = h('div', {class: 'bx-whole bx-code', hidden: true});
+  const set = on => {
+    whole.hidden = !on;
+    // Its doc comment is the sentence above, so the definition starts at its first line of code.
+    if (on && !whole.firstChild) whole.append(exprView(definitionText(id).replace(/^(?:[ \t]*\/\/\/.*\n)+/, ''), id));
+    toggle.textContent = on ? 'Hide the definition' : 'Show the definition'; toggle.setAttribute('aria-expanded', String(on));
+  };
+  const toggle = h('button', {class: 'bx-more', type: 'button', onclick: () => set(whole.hidden)});
+  set(open);
+  return h('div', {class: 'bx-clause'}, words ? h('p', {class: 'n-sent'}, ...prose(words)) : null, whole, toggle, ...more);
+}
+const stateLine = id => { const s = stateOf(id), st = stateView(id); return st.length ? h('p', {class: 'n-state', 'data-state-of': id}, ...st) : null; };
+// The panel's head: where this is in the standard, the last and the next linked phrase, and the way out.
+function barView() {
+  const step = (by, title, sign) => h('button', {class: 'bx-step', type: 'button', title, 'aria-label': title, onclick: () => stepPhrase(by)}, h('span', {'aria-hidden': 'true', text: sign}));
+  const all = phrasesOf(), at = sel.p && !sel.ask ? all.findIndex(x => x.p.id === sel.p && x.n === sel.n) : -1;
+  return h('div', {class: 'bx-bar'},
+    at >= 0 ? h('span', {class: 'bx-where'}, step(-1, 'Previous phrase (←)', '‹'), h('span', {text: `Phrase ${at + 1} of ${all.length}`}), step(1, 'Next phrase (→)', '›'))
+      : h('span', {class: 'bx-where'}, sel.c ? 'Clause' : sel.p ? 'Phrase' : 'Item'),
+    h('button', {class: 'lk bx-copy', type: 'button', text: 'Copy link', onclick: e => { const b = e.currentTarget; navigator.clipboard?.writeText(location.href).then(() => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy link'; }, 1200); }, () => {}); }}),
+    h('button', {class: 'bx-close', type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: dismiss}, h('span', {'aria-hidden': 'true', text: '×'})));
+}
+// A phrase of the standard inside a line of the page's own: its formulas are set, and break where the line does.
+const saidOf = f => h('q', {}, typeset(f.text));
+// Phrases of the standard as a list of ways to them.
+const phraseList = ps => h('ul', {class: 'bx-phrases'}, ps.map(({p, n, f}) => h('li', {}, h('button', {type: 'button', 'data-phrase': `${p.id}|${n}`}, h('span', {class: 'num', text: p.section}), ' ', saidOf(f)))));
 function phraseView(pid, n) {
   const p = obj(pid), f = p?.phrases[n];
   if (!f) return [h('p', {text: 'This version contains no such phrase.'})];
-  // The standard's words first. Then one block for each clause or definition linked to them: the relation and the name, the clause's
-  // own sentence, its expression, and the annotation that says why the two say the same thing.
-  const out = [h('div', {class: 'bx-head'}, h('p', {class: 'bx-sec', text: `§${p.section}`}), h('p', {class: 'bx-phrase', text: f.text}))];
+  // The standard's words first. Then what states them, grouped by item and relation: each clause as a sentence and an expression, with
+  // the annotation that says why the two say the same thing.
+  const quote = h('p', {class: 'bx-phrase'}, h('span', {class: 'bx-lit'}, typeset(f.text)));
+  quote.classList.toggle('bx-phrase--eq', !!quote.querySelector('.eq, .hex'));
+  const out = [h('div', {class: 'bx-head'}, h('p', {class: 'bx-sec'}, h('span', {class: 'num', text: p.section}), ' ', above(p) || p.heading || ''), quote)];
   const notes = (doc.notes || []).filter(r => r.passage === pid && r.phrase === n);
   const credits = [...new Set(notes.map(noteBy).filter(Boolean))], oneCredit = credits.length === 1;
-  const to_ = t => h('p', {class: 'bx-to'}, t.relation ? h('span', {class: 'bx-rel', text: t.relation}) : null, t.relation ? ' ' : null, nameLink(t.object, shortName(t.object)), t.clause ? ' ' : null, t.clause ? h('code', {class: 'bx-key', text: t.clause}) : null);
   const said = t => [...notes.filter(r => r.object === t.object && r.clause === t.clause).map(r => noteView(r, !oneCredit)), ...(!doc.notes && t.note ? [h('div', {class: 'n-note'}, h('p', {}, ...prose(t.note)))] : [])];
   const link = (...kids) => out.push(h('section', {class: 'bx-link'}, ...kids));
   const to = f.to.filter(t => t.object && obj(t.object));
   const isClause = t => t.clause && clauseOf(t.object, t.clause);
   const clauses = to.filter(isClause), defs = [...new Set(to.filter(t => !isClause(t)).map(t => t.object))];
-  // Each linked clause: its sentence and its expression, or what failed in it.
+  const groups = [];
+  for (const t of clauses) { const g = groups.find(g => g.object === t.object && g.relation === t.relation); if (g) g.ts.push(t); else groups.push({object: t.object, relation: t.relation, ts: [t]}); }
   let failedHere = false;
-  for (const t of clauses) {
-    const mine = FAILING.has(stateOf(t.object)) ? (live.messages[t.object] || []).filter(m => m.clause === t.clause) : [];
-    if (mine.length) { failedHere = true; link(to_(t), ...mine.map(m => failureView(t.object, m)), ...said(t)); continue; }
-    const c = clauseOf(t.object, t.clause);
-    link(to_(t), c.words ? h('p', {class: 'n-sent', text: c.words}) : null, exprView(clauseText(t.object, c)), ...said(t));
+  for (const g of groups) {
+    link(h('h3', {class: 'bx-to'}, relates(g.relation), g.ts.length > 1 ? ` ${g.ts.length} clauses of ` : ' a clause of ', nameLink(g.object, shortName(g.object))),
+      ...g.ts.map(t => {
+        const mine = FAILING.has(stateOf(t.object)) ? (live.messages[t.object] || []).filter(m => m.clause === t.clause) : [];
+        if (mine.length) { failedHere = true; return h('div', {class: 'bx-clause'}, h('p', {class: 'bx-name'}, h('code', {class: 'bx-key', text: t.clause})), ...mine.map(m => failureView(t.object, m)), ...said(t)); }
+        return clauseBlock(t.object, clauseOf(t.object, t.clause), ...said(t));
+      }));
   }
   // Then one state for all of them.
   const ids = [...new Set(clauses.map(t => t.object))];
   if (ids.length && !failedHere) {
     const other = ids.find(id => failures(id).length);
     const hollow = clauses.filter(t => stateOf(t.object) === 'hollow' && (live.messages[t.object] || []).some(m => m.clause === t.clause));
-    out.push(h('hr', {class: 'bx-rule'}));
-    if (other && stateOf(other) === 'refuted') out.push(h('p', {class: 'n-state'}, h('span', {class: 'no', text: VIOLATED})));
-    else if (other) out.push(h('p', {class: 'n-state'}, nameLink(other, shortName(other)), h('span', {class: 'no', text: ' does not verify: another clause fails'})));
-    else if (hollow.length) for (const t of hollow) out.push(...messagesView(t.object, t.clause));
+    const box = h('div', {class: 'bx-verdict'});
+    if (other && stateOf(other) === 'refuted') box.append(h('p', {class: 'n-state'}, h('span', {class: 'no', text: VIOLATED})));
+    else if (other) box.append(h('p', {class: 'n-state'}, nameLink(other, shortName(other)), h('span', {class: 'no', text: ' does not verify: another clause fails'})));
+    else if (hollow.length) for (const t of hollow) box.append(...messagesView(t.object, t.clause));
     else {
       const worst = ids.reduce((a, b) => RANK.indexOf(stateOf(b) || '') < RANK.indexOf(stateOf(a) || '') ? b : a);
-      const st = stateView(worst);
-      if (st.length && stateOf(worst) === 'assumes') { const d = h('details', {class: 'trust'}, h('summary', {class: 'n-state', 'data-state-of': worst}, ...st), ...trustView(worst)); d.addEventListener('toggle', () => frame()); out.push(d); }
-      else if (st.length) out.push(h('p', {class: 'n-state', 'data-state-of': worst}, ...st));
+      if (stateOf(worst) === 'assumes') box.append(h('details', {class: 'trust'}, h('summary', {class: 'n-state', 'data-state-of': worst}, ...stateView(worst)), ...trustView(worst)));
+      else { const line = stateLine(worst); if (line) box.append(line); }
+      // Verus verifies the clause. Whether the clause states what the standard states is for a person to review.
+      if (phraseGreen(f)) {
+        const line = h('p', {class: 'n-unread'}, '\u00a0');
+        Promise.all(ids.map(about)).then(as => {
+          const left = ids.filter((_, i) => !(as[i].read || []).some(r => r.current));
+          if (left.length) line.replaceChildren('Whether ', ...joinNodes(left.map(i => nameLink(i, shortName(i)))), ' says what the standard says is for a person to judge. No current review is recorded.');
+          else line.hidden = true;
+        });
+        box.append(line);
+      }
     }
+    if (box.firstChild) out.push(box);
   }
-  // A linked definition shows the first doc paragraph and the name, which unfolds.
+  // A phrase linked to one short definition and nothing else shows it: the definition is the answer.
   for (const id of defs) {
-    const t = to.find(t => t.object === id && !isClause(t)), words = firstDocParagraph(id);
-    // The definition opens under its sentence, and closes again.
-    const whole = h('div', {class: 'bx-whole', hidden: true});
-    const more = h('button', {class: 'bx-more', type: 'button', 'aria-expanded': 'false', text: 'Show the definition', onclick: () => {
-      whole.hidden = !whole.hidden;
-      // Its doc comment is the sentence above, so the definition starts at its first line of code.
-      if (!whole.hidden && !whole.firstChild) whole.append(exprView(definitionText(id).replace(/^(?:[ \t]*\/\/\/.*\n)+/, ''), id));
-      more.textContent = whole.hidden ? 'Show the definition' : 'Hide the definition'; more.setAttribute('aria-expanded', String(!whole.hidden)); frame();
-    }});
-    link(to_(t), words ? h('p', {class: 'n-sent'}, ...prose(words)) : null, more, whole, ...said(t));
+    const t = to.find(t => t.object === id && !isClause(t));
+    link(h('h3', {class: 'bx-to'}, relates(t.relation), ' ', obj(id).kind === 'lemma' ? 'the lemma ' : '', nameLink(id, shortName(id))), definitionBlock(id, !clauses.length && defs.length === 1 && linesOf(definitionText(id)) < 24, ...said(t)));
   }
   const loose = notes.filter(row => !to.some(t => t.object === row.object && t.clause === row.clause));
   if (loose.length) link(...loose.map(r => noteView(r, !oneCredit)));
   for (const t of f.to.filter(t => !obj(t.object))) {
-    link(h('p', {class: 'bx-to'}, h('span', {class: 'bx-rel', text: t.relation === 'not stated' ? 'not stated' : 'unresolved link'}), t.name ? ' ' : null, t.name ? h('code', {text: t.name}) : null), t.note ? h('div', {class: 'n-note'}, h('p', {}, ...prose(t.note))) : null);
+    link(h('h3', {class: 'bx-to'}, t.relation === 'not stated' ? 'Not stated' : 'Unresolved link', t.name ? ' ' : null, t.name ? h('code', {text: t.name}) : null), t.note ? h('div', {class: 'n-note'}, h('p', {}, ...prose(t.note))) : null);
   }
   if (f.note) link(h('div', {class: 'n-note'}, h('p', {}, ...prose(f.note))));
   if (!to.length) link(h('p', {class: 'bx-none', text: 'No clause or definition is linked to this phrase.'}));
   if (oneCredit) out.push(h('p', {class: 'bx-by', text: credits[0]}));
-  // Verus verifies the clause. Whether the clause states what the standard states is for a person to review.
-  if (phraseGreen(f)) {
-    // The line has its room from the start, so the box is the same height when the answer arrives.
-    const line = h('p', {class: 'n-unread'}, '\u00a0');
-    Promise.all(ids.map(about)).then(as => {
-      const left = ids.filter((_, i) => !(as[i].read || []).some(r => r.current));
-      if (left.length) line.replaceChildren('No current review recorded for the specification of ', ...joinNodes(left.map(i => nameLink(i, shortName(i)))));
-      else line.hidden = true;
-      frame();
-    });
-    out.push(line);
-  }
   return out;
+}
+// A clause chosen in the code: what it says, and the phrases of the standard linked to it.
+function clauseView(id, key) {
+  const c = clauseOf(id, key);
+  if (!c) return itemView();
+  const ps = phrasesFor(id, key), caught = (c.rejects || []).map(i => doc.mutants?.find(m => m.id === i)?.description).filter(Boolean);
+  return [h('div', {class: 'bx-head'}, h('p', {class: 'bx-sec'}, 'Clause of ', nameLink(id, shortName(id))), ),
+    h('section', {class: 'bx-link'}, clauseBlock(id, c)), stateLine(id),
+    ps.length ? h('section', {class: 'bx-link'}, h('h3', {class: 'bx-to', text: 'In the standard'}), phraseList(ps)) : null,
+    caught.length ? h('section', {class: 'bx-link'}, h('h3', {class: 'bx-to', text: caught.length === 1 ? 'Rejects this planted bug' : 'Rejects these planted bugs'}), h('ul', {class: 'n-list'}, caught.map(t => h('li', {}, ...prose(t))))) : null].filter(Boolean);
+}
+// What the panel holds while nothing is chosen: how to read the marks, and three places to start.
+const STARTS = [['5.1.1-b', 3, 'Two clauses imply this phrase between them.'], ['6.2.2-h', 1, 'What the whole proof establishes.'], ['6.2-a', 0, 'An assumption the caller has to meet.']];
+function renderGuide() {
+  const some = STARTS.filter(([p, n]) => obj(p)?.phrases[n]), key = (k, ...v) => h('div', {}, h('dt', {}, k), h('dd', {}, ...v));
+  $('#guide').replaceChildren(
+    h('h2', {text: 'How to read this'}),
+    h('dl', {class: 'keys'},
+      key(h('span', {class: 'ph green', text: 'a phrase'}), 'Linked to code or a proof that Verus has checked.'),
+      key(h('span', {class: 'ph', text: 'a phrase'}), 'Linked to a definition, which gives Verus the meaning of a term and has nothing to prove, or to an assumption.'),
+      key(mark('proved', ''), 'Verus has checked this item.'),
+      key(mark('assumed', ''), 'Taken on trust.')),
+    ...(some.length ? [h('h2', {text: 'Places to start'}), h('ul', {class: 'starts'}, some.map(([p, n, why]) => h('li', {}, h('button', {type: 'button', onclick: () => goPhrase(p, n)}, saidOf(obj(p).phrases[n]), h('span', {text: why})))))] : []),
+    h('p', {class: 'guide__keys'}, h('kbd', {text: '←'}), ' ', h('kbd', {text: '→'}), ' move between phrases once one is open.'));
 }
 // What the database records about an item. The specification is its signature, requires and ensures, or the definition
 // of a spec function. References from a body are listed apart, since they cannot change what the item states.
@@ -1996,11 +2027,11 @@ function changes(cs) {
   if (!cs || !cs.length) return [h('p', {class: 'n-quiet', text: 'No recorded change.'})];
   return cs.slice(-6).reverse().map(c => h('p', {text: `Version ${c.version}, ${c.by}, ${rel(c.at)}: ${c.why || 'edited'}.${c.itself ? '' : ' This item’s own specification is unchanged; a specification dependency changed.'}`}));
 }
-function askView() {
+function itemView() {
   const id = sel.p || sel.o;
   const out = [];
-  if (sel.p) out.push(h('p', {class: 'n-name', text: [obj(sel.p)?.section, obj(sel.p)?.phrases[sel.n]?.text].filter(Boolean).join(' · ')}));
-  else out.push(h('p', {class: 'n-name', text: sel.c ? `${fullName(sel.o)}, ${clauseOf(sel.o, sel.c)?.words || sel.c}` : fullName(sel.o)}));
+  if (sel.p) out.push(h('div', {class: 'bx-head'}, h('p', {class: 'bx-sec'}, h('span', {class: 'num', text: obj(sel.p)?.section})), h('p', {class: 'bx-phrase', text: obj(sel.p)?.phrases[sel.n]?.text || ''})));
+  else out.push(h('div', {class: 'bx-head'}, h('p', {class: 'n-name'}, breakable(fullName(sel.o))), h('p', {class: 'bx-sec', text: sel.c ? clauseOf(sel.o, sel.c)?.words || sel.c : KIND(obj(sel.o))})));
   // A phrase is asked about through what states it.
   const target = sel.p && sel.n != null ? obj(sel.p)?.phrases[sel.n]?.to.find(t => t.object)?.object : null;
   const asked = target || id;
@@ -2020,11 +2051,16 @@ function askView() {
   // One line each; one is open at a time.
   const qs = FACTS.map(([q]) => {
     const d = h('details', {class: 'qa'}, h('summary', {class: 'qa__q', text: q}), h('div', {class: 'qa__a'}, h('p', {class: 'n-quiet', text: 'Loading'})));
-    d.addEventListener('toggle', () => { if (d.open) for (const x of qs) if (x !== d) x.open = false; frame(); });
+    d.addEventListener('toggle', () => { if (d.open) for (const x of qs) if (x !== d) x.open = false; });
     return d;
   });
   const st = sel.o && !sel.c ? stateView(sel.o) : [];
   if (st.length) out.push(h('p', {class: 'n-state', 'data-state-of': sel.o}, ...st));
+  if (sel.o && !sel.c) {
+    const words = firstDocParagraph(sel.o), ps = phrasesFor(sel.o);
+    if (words) out.push(h('p', {class: 'n-sent'}, ...prose(words)));
+    if (ps.length) out.push(h('section', {class: 'bx-link'}, h('h3', {class: 'bx-to', text: 'In the standard'}), phraseList(ps)));
+  }
   if (obj(asked)?.kind !== 'passage') out.push(h('div', {class: 'qas'}, ...qs));
   about(asked).then(a => { FACTS.forEach(([, f], i) => $('.qa__a', qs[i]).replaceChildren(...f(a).filter(k => k != null && k !== false))); frame(); });
   if (snapshot) return out;
@@ -2074,18 +2110,18 @@ const HOLDS = {
   unreachable: a => ['Both the assertion and its negation verify ', ...point(a), ': the context there is contradictory'],
 };
 
-function box(show) { const el = $('#box'); el.hidden = !show; if (!show) el.replaceChildren(); }
 function renderBox() {
   const el = $('#box');
   // Never rebuild under someone typing in the box.
   const key = JSON.stringify([sel, doc?.version, live.states, live.messages, sel?.p && doc.notes?.filter(r => r.passage === sel.p)]);
-  if (!el.hidden && (key === renderBox.key || sel && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) { light(); frame(); return; }
+  if (!el.hidden && (key === renderBox.key || sel && el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) { light(); return; }
   renderBox.key = key;
-  const body = !doc || !sel ? null : sel.ask ? askView() : sel.p && sel.n != null ? phraseView(sel.p, sel.n) : null;
-  box(!!body?.length);
-  if (body?.length) el.replaceChildren(h('div', {class: 'box__top'}, h('button', {class: 'box__home', type: 'button', text: sel.p ? 'Back to this phrase' : sel.c ? 'Back to this clause' : `Back to ${shortName(sel.o)}`, onclick: () => showSel()})), ...body);
-  el.classList.remove('is-away', 'is-cut');
-  light(); placeBox(); cutMark(); drawLines();
+  const body = !doc || !sel || sel.o && !obj(sel.o) || sel.p && !obj(sel.p) ? null : sel.ask ? itemView() : sel.p ? sel.n != null ? phraseView(sel.p, sel.n) : null : sel.c ? clauseView(sel.o, sel.c) : itemView();
+  el.hidden = !body?.length; $('#guide').hidden = !el.hidden;
+  document.body.classList.toggle('is-explaining', !el.hidden);
+  el.replaceChildren(...(el.hidden ? [] : [barView(), ...body]));
+  $('#side').scrollTop = 0;
+  light();
 }
 
 document.addEventListener('click', e => {
@@ -2094,40 +2130,35 @@ document.addEventListener('click', e => {
   const n = e.target.closest('[data-name]');
   if (n) { if (view?.kind === 'reqs') openFromReqs(n.dataset.name); else goTo(n.dataset.name, null, !!n.closest('#box') && !!sel?.p && !sel.ask); return; }
   const ph = e.target.closest('#box [data-phrase]');
-  if (ph) { const [p, k] = ph.dataset.phrase.split('|'); choose({p, n: +k}, phraseEl(p, k)); settle(() => { const r = phraseEl(p, k).getBoundingClientRect(); return r.top < 60 || r.bottom > innerHeight ? r.top - innerHeight / 3 : 0; }); return; }
-  // A click anywhere that is not text to work with closes the box.
-  if (!e.target.closest('#box, #ends, .ph, .cm-editor, button, input, a, summary')) dismiss();
+  if (ph) { const [p, k] = ph.dataset.phrase.split('|'); goPhrase(p, +k); return; }
+  // A click anywhere that is not text to work with closes the explanation.
+  if (!e.target.closest('#side, .ph, .cm-editor, .repl, button, input, a, summary, dialog, .toc') && !getSelection()?.toString()) dismiss();
 });
 document.addEventListener('mouseover', e => {
   const ph = e.target.closest?.('#doc .ph'), cl = !ph && e.target.closest?.('#doc [data-clause]');
   const next = ph ? {p: ph.dataset.p, n: +ph.dataset.n} : cl ? {o: cl.closest('.cell').dataset.cell, c: cl.dataset.clause} : null;
   if (JSON.stringify(next) === JSON.stringify(hover)) return;
   hover = next;
-  light(); drawLines();
+  light();
 });
 
 addEventListener('popstate', e => {
   sel = e.state?.sel !== undefined ? e.state.sel : readAddress();
   setView(e.state && 'view' in e.state ? e.state.view : readView(), 'quiet');
-  anchor = null; boxAt = null;
   $('#back').hidden = true;
   if (e.state?.y != null) { const y = e.state.y; settle(() => y - scrollY, 2); } else showSel();
   if (e.state?.active && $(`.cell[data-cell="${CSS.escape(e.state.active)}"]`)) { const y = e.state.y ?? scrollY; activate(e.state.active); scrollTo({top: y, behavior: 'instant'}); }
   renderBox();
 });
 function showSel() {
-  const to = findAnchor(), selected = sel;
-  if (sel?.o && !sel.c) activate(sel.o);
-  if (to) settle(() => {
-    const r = rectsOf(to)[0];
-    if (!r || sel !== selected) return 0;
-    // Returning from Requirements reflows all the editors. Place the card against the newly measured phrase.
-    if (sel?.p) { boxAt = null; frame(); return r.top - innerHeight / 3; }
-    return r.top < 60 || r.bottom > innerHeight - 8 ? r.top - innerHeight / 3 : 0;
-  });
+  if (sel?.p) return bringPhrase();
+  if (!sel?.o) return;
+  const id = sel.o, key = sel.c;
+  eds.get(id)?.setOpen(true); activate(id);
+  settle(() => { const r = key ? rectsOf(clauseSpot(id, key))[0] : cellEl(id)?.getBoundingClientRect(); return r && (r.top < $('#top').offsetHeight + 24 || r.top > innerHeight - sheet() - 160) ? r.top - $('#top').offsetHeight - 60 : 0; }, 6);
 }
 let resizing = 0;
-addEventListener('resize', () => { fitMaths($('#doc')); clearTimeout(resizing); resizing = setTimeout(() => { boxAt = null; placeBox(); drawLines(); }, 120); });
+addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { fitMaths($('#doc')); frame(); }, 120); });
 
 // ---- Versions arriving ------------------------------------------------------------------------------------------------------
 
@@ -2159,9 +2190,8 @@ function apply(d) {
   for (const ed of eds.values()) ed.sync();
   refreshGreen();
   if (first) {
-    const title = doc.title || (doc.source || '').replace(/\.?\s*https?:\S+$/, '');
-    const link = (doc.source || '').match(/https?:\S+$/)?.[0];
-    document.title = title || 'Notebook'; $('#title').replaceChildren(link ? h('a', {href: link, target: '_blank', rel: 'noopener', title: link, text: title}) : title);
+    if (!snapshot) document.title = doc.title || 'Notebook';
+    renderGuide();
     sel = readAddress(); view = readView();
     if (view?.kind === 'spec' && !obj(view.of)) view = null;
     history.replaceState({sel, view}, '', location.href);
@@ -2192,7 +2222,7 @@ function onNews(n) {
 }
 
 async function open() {
-  for (const k of snapshot ? ['ask'] : ['run', 'add', 'remove', 'ask']) ICON[k] = await (await fetch(`borrowed/jupyterlab/${k}.svg`)).text();
+  for (const k of snapshot ? [] : ['run', 'add', 'remove', 'ask']) ICON[k] = await (await fetch(`borrowed/jupyterlab/${k}.svg`)).text();
   ICON.assert = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 12h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';  // the turnstile
   const health = () => api('/api/status').then(status => {
     const error = status.verus?.ok === false ? status.verus.error || 'Check the Verus installation.' : null;
@@ -2225,4 +2255,4 @@ async function open() {
 open();
 
 // For the tests in page/test.
-window.__page = {get doc() { return doc; }, get live() { return live; }, get stale() { return stale; }, eds, split, get sel() { return sel; }, get lines() { return drawn; }, get active() { return active; }, get view() { return view; }, setView, rootOf, specClosure, news: onNews, stateOf};
+window.__page = {get doc() { return doc; }, get live() { return live; }, get stale() { return stale; }, eds, split, get sel() { return sel; }, get open() { return [...eds.values()].filter(ed => ed.open).map(ed => ed.id); }, setCodeOpen, get active() { return active; }, get view() { return view; }, setView, rootOf, specClosure, news: onNews, stateOf};

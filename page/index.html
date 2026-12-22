@@ -4,35 +4,42 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Notebook</title>
+<meta name="description" content="NIST’s SHA-256 standard beside a machine-checked proof about RustCrypto’s implementation. Click a phrase of the standard to see which clauses of the proof it corresponds to.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M9 4H4v24h5M23 4h5v24h-5' fill='none' stroke='%23727b88' stroke-width='3'/%3E%3Cpath d='m10 17 4.5 4.5L23 11' fill='none' stroke='%23148a52' stroke-width='3.6'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/stix-two-text-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="icon" href="data:,">
+<link rel="preload" href="fonts/source-sans-3-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="borrowed/katex/katex.min.css">
 <link rel="stylesheet" href="page.css">
 <script defer src="borrowed/katex/katex.min.js"></script>
 <script defer src="maths.js"></script>
-<script defer src="shapes.js"></script>
 <script type="module" src="page.js"></script>
 </head>
 <body>
+<a class="skip" href="#doc">Skip to the standard</a>
 <header class="top" id="top">
-  <div class="top__row">
-    <b id="title"></b>
-    <nav class="views" id="views" role="tablist" aria-label="Views"></nav>
-    <button id="goto" type="button" title="Go to anything by name"><span class="here">Go to</span><kbd>⌘P</kbd></button>
-    <button id="back" type="button" hidden></button>
-    <span id="claim"></span>
-    <span id="counts"></span>
-    <button id="kernel" type="button" role="status"></button>
-  </div>
-  <div class="viewbar" id="viewbar"></div>
+  <button id="title" type="button" title="Go to the top of the notebook">Verus notebook</button>
+  <nav class="views" id="views" role="tablist" aria-label="Views"></nav>
+  <span id="counts"></span>
+  <button id="goto" type="button" title="Go to a section or an item by name"><span>Find</span><kbd></kbd></button>
+  <button id="kernel" type="button" role="status"></button>
 </header>
-<nav class="toc" id="toc" aria-label="Contents"></nav>
-<main class="nb" id="doc"></main>
-<section class="reqs" id="reqs" aria-label="Requirements" hidden></section>
-<svg class="lines" id="lines" aria-hidden="true"></svg>
-<div class="ends" id="ends"></div>
-<div class="boxlayer" id="boxlayer"><div class="box" id="box" role="dialog" aria-live="polite" hidden></div></div>
+<div class="shell">
+  <nav class="toc" id="toc" aria-label="Contents"></nav>
+  <div class="page">
+    <div class="viewbar" id="viewbar"></div>
+    <main class="nb" id="doc" tabindex="-1"></main>
+    <section class="reqs" id="reqs" aria-label="Requirements" hidden></section>
+  </div>
+  <aside class="side" id="side" aria-label="Explanation">
+    <div class="guide" id="guide"></div>
+    <div class="box" id="box" role="region" aria-label="What the selection corresponds to" aria-live="polite" hidden></div>
+  </aside>
+</div>
+<button id="back" type="button" hidden></button>
 <dialog class="runs" id="runs" aria-label="The run and the versions"></dialog>
-<dialog class="find" id="find" aria-label="Go to"><input type="text" aria-label="Name" placeholder="A name, or words from its description" spellcheck="false" autocomplete="off"><ul></ul></dialog>
+<dialog class="find" id="find" aria-label="Find"><input type="text" aria-label="Name" placeholder="A name, a section or words from a description" spellcheck="false" autocomplete="off"><ul></ul></dialog>
 </body>
 </html>

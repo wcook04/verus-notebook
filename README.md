@@ -27,9 +27,9 @@ The [padding contract](sha256/READABLE.md#a-property-as-a-reader-sees-it) gives 
 <details>
 <summary>What do the colours and numbers in the screenshot mean?</summary>
 
-The orange underline marks the selected phrase. The blue names identify clauses of the function. Green indicates that Verus has checked the linked code in this version. A person still has to review the connection to the standard.
+Yellow marks the selected phrase and the code it leads to. Each grey block on the right is one clause of the function: `ensures`, the name of the clause and its condition. Green means that Verus has checked the linked code in this version. A phrase with a line under it leads to a definition or an assumption. A person still has to review the connection to the standard.
 
-**Requirements 60** counts the marked phrases. **60 verified** counts Verus results across 54 source items. The two totals happen to match. **Trusted 15** covers the notebook as a whole. The 8 trusted items shown under the two clauses are the ones the padding function depends on.
+**Phrase 29 of 60** is its place among the marked phrases. The 8 trusted items shown under the two clauses are the ones the padding function depends on. In the bar at the top of the notebook, **60 verified** counts Verus results across 54 source items and **Trusted 15** covers the notebook as a whole. That there are 60 phrases and 60 results is a coincidence.
 
 </details>
 
@@ -86,7 +86,7 @@ Startup and [`/api/status`](http://127.0.0.1:8731/api/status) allow up to 60 sec
 
 ## Use the notebook
 
-1. Open **Requirements**, find section 5.1.1 and follow the padding rule. Click a highlighted phrase to see which clauses or definitions it refers to and why.
+1. Open **Requirements**, find section 5.1.1 and follow the padding rule. Click a highlighted phrase to see which clauses or definitions it refers to and why. **←** and **→** move between phrases. **Show in code** opens the cell at the clause.
 2. Use **⌘P** to find `len64_padding_be`. Put the cursor in its body to see which names and facts are in scope. Press **⌘I** to try an assertion. Verus checks it and its negation on copies of the program. The cell only changes if you insert it.
 3. Edit the cell. Its green mark disappears along with the marks on the cells that use it. Press **Shift+Enter** to check the edited program. If a check fails, the message appears under the cell.
 
@@ -107,7 +107,7 @@ On Linux and Windows use Ctrl in place of ⌘.
 - **B** adds a cell below. **D D** deletes a cell unless another item still refers to it.
 - Right-click a line, choose **Identity in the store** and use **Rename everywhere**. The notebook updates references and checks the renamed program before saving it. A name inside a doc comment stays as written.
 - Open **deletable proof ranges** under a cell, click **Show**, then **Delete**. Run the cell again. Two lines that can each be deleted on their own might still be needed if you remove both.
-- **Trusted** lists the items the proof takes on trust. **Spec of finalize** follows the final call through the specifications and assumptions it uses.
+- **Trusted** lists the items the proof takes on trust. **Specification** follows the final call through the specifications and assumptions it uses.
 
 </details>
 
@@ -227,7 +227,7 @@ Set `VERUS_NOTEBOOK_CLAUDE_CLI` to `ant` to require the API adapter or `claude` 
 | [cheats.py](cheats.py), [evidence.py](evidence.py), [Rust runner](sha256/run/examples.py) | Macro expansion, specification checks, mutation records, known answers and concrete inputs |
 | [agents.py](agents.py), [trial transcript](examples/claude-trial.md) | CLI health, bounded attempts, answer streaming and proposals |
 | [build.py](sha256/build.py), [padding source](sha256/padding_bits.rs), [proof notes](sha256/READABLE.md) | Regeneration, terminology checks, proof assembly and source provenance |
-| [page](page/page.js), [borrowed components](page/borrowed/README.md) | Cells, the proof-context pane, phrase boxes, requirements, trust, comparisons and evidence |
+| [page](page/page.js), [borrowed components](page/borrowed/README.md) | Cells, the explanation of a phrase, the proof context, requirements, trust, comparisons and evidence |
 
 ## HTTP interface
 
@@ -290,7 +290,7 @@ Offsets are half-open character ranges. Item ranges use the dedented statement f
 
 ## Borrowed code
 
-The notebook uses CodeMirror 6, KaTeX and JupyterLab's cell icons, and takes colours from VS Code and Primer. [page/borrowed/README.md](page/borrowed/README.md) lists each source, its licence and what was changed. The fonts are STIX Two Text and Source Sans 3 under the SIL Open Font License, with the licences in [page/fonts](page/fonts).
+The notebook uses CodeMirror 6, KaTeX and JupyterLab's cell icons, and takes the colours of a suggested change from Primer. [page/borrowed/README.md](page/borrowed/README.md) lists each source, its licence and what was changed. The fonts are STIX Two Text, Source Sans 3 and Source Code Pro under the SIL Open Font License, with the licences in [page/fonts](page/fonts).
 
 ## Licence
 

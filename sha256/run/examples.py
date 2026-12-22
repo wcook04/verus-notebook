@@ -61,11 +61,15 @@ CHANGES = [
 
 def deps():
     """Build the published crates once (vendor/, offline). Returns rustc's arguments for linking against them."""
-    found = lambda: sorted((TARGET / 'debug' / 'deps').glob('libblock_buffer-*.rlib'))
+    # Cargo has kept built libraries in debug/deps, and from 1.100 in a folder for each crate under debug/build.
+    debug = TARGET / 'debug'
+    libs = lambda name: [*debug.glob(f'deps/{name}'), *debug.glob(f'build/*/*/out/{name}')]
+    found = lambda: sorted(libs('libblock_buffer-*.rlib'), key=lambda f: f.stat().st_mtime)
     if not found():
         subprocess.run([CARGO, 'build', '--offline', '--quiet', '--manifest-path', str(HERE / 'harness' / 'Cargo.toml'),
                         '--target-dir', str(TARGET)], check=True, cwd=HERE)
-    return ['--extern', f'block_buffer={found()[-1]}', '-L', f'dependency={TARGET / "debug" / "deps"}']
+    folders = sorted({f.parent for f in libs('lib*.rlib')})
+    return ['--extern', f'block_buffer={found()[-1]}', *(a for d in folders for a in ('-L', f'dependency={d}'))]
 
 
 def compiled(program):

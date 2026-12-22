@@ -68,7 +68,7 @@
   --side: 0px;
   --top-h: 52px;
 }
-@media (min-width: 1100px) { :root { --side: clamp(372px, 31vw, 560px); } }
+@media (min-width: 1100px) { :root { --side: clamp(384px, 26vw + 84px, 560px); } }
 @media (min-width: 1240px) { :root { --toc: clamp(216px, 16vw, 288px); } }
 
 @media (prefers-color-scheme: dark) {
@@ -188,6 +188,7 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 /* ---- Columns ---- */
 
 .shell { display: grid; grid-template-columns: var(--toc) minmax(0, 1fr) var(--side); max-width: 2100px; margin: 0 auto; }
+.toc { grid-column: 1; } .page { grid-column: 2; min-width: 0; } .side { grid-column: 3; }
 .page { min-width: 0; padding: 0 var(--gut); }
 .nb { max-width: 60rem; margin: 0 auto; padding: 2.6rem 0 45vh; outline: none; }
 .toc { display: none; position: sticky; top: var(--top-h); height: calc(100vh - var(--top-h)); padding: 1.9rem 0.75rem 3rem 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; font-size: 0.9em; line-height: 1.35; }
@@ -218,13 +219,9 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .starts button { display: block; width: 100%; padding: 0.55rem 0.7rem; border: 0; border-radius: 7px; background: none; text-align: left; }
 .starts button:hover { background: var(--sunk); }
 .starts q { display: block; font: 400 1.1em/1.4 var(--font-serif); }
-.starts span { color: var(--ink-2); font-size: 0.94em; }
+.starts button > span { color: var(--ink-2); font-size: 0.94em; }
 .guide__keys { margin-top: 2rem; color: var(--ink-2); }
 
-/* The way back stands over the foot of the text until its place is on screen again. */
-#back { position: fixed; bottom: 22px; left: calc((100vw - min(100vw, 2100px)) / 2 + var(--toc) + var(--gut)); z-index: 11; max-width: min(26em, 80vw); padding: 0.45em 1.05em; border: 1px solid var(--rule-strong); border-radius: 999px; background: var(--ground); color: var(--ink); font-size: 0.94em; font-weight: 500; box-shadow: var(--shadow); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#back:hover { border-color: var(--rule-control); }
-@media (min-width: 1240px) { #back { left: calc((100vw - min(100vw, 2100px)) / 2 + 12px); max-width: calc(var(--toc) - 20px); } }
 
 /* ---- The opening ---- */
 
@@ -232,28 +229,19 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .intro__say { max-width: 38em; margin-top: 1rem; color: var(--ink-2); font: 400 1.16em/1.52 var(--font-serif); text-wrap: pretty; }
 .intro__acts { display: flex; flex-wrap: wrap; gap: 0.6em; margin-top: 1.5rem; }
 
-/* The standard as a strip. The shape says it as well as the colour: filled, open or broken. */
-.strip { container-type: inline-size; margin-top: 2.6rem; }
-.strip__row { --tick: clamp(8px, (100cqw - 184px) / 55, 14px); display: flex; justify-content: space-between; margin: 0 -2px; }
-.strip__sec { flex: none; min-width: 30px; }
-.strip__ticks { display: flex; }
-.strip__ticks .tick { padding: 0; border: 0; background: none; }
-.strip__ticks .tick { width: var(--tick); height: 30px; }
+/* A sentence of the standard on the opening, at reading size, with its phrases ready to press. */
+.sample { margin: 2.2rem 0 0; }
+.sample figcaption { color: var(--ink-2); font-size: 0.94em; }
+.sample .passage { margin: 0.55rem 0 0; font-size: 1.42em; line-height: 1.62; }
+.sample + .intro__acts { margin-top: 1.9rem; }
+
+/* One phrase's result as a mark. The shape says it as well as the colour: filled, open or broken. */
 .tick { display: grid; place-items: center; }
-.tick::before { content: ""; display: block; width: calc(var(--tick, 9.5px) * 0.68); height: 22px; border-radius: 2px; border: 1.5px solid var(--rule-control); background: transparent; }
+.tick::before { content: ""; display: block; width: 6.5px; height: 14px; border-radius: 2px; border: 1.5px solid var(--rule-control); background: transparent; }
 .tick[data-req=ok]::before { border-color: var(--proved-line); background: var(--proved-line); }
 .tick[data-req=assumed]::before { border-style: dashed; border-color: var(--ink); }
 .tick[data-req=fails]::before { border-color: var(--fail); background: var(--fail); }
 .tick[data-req=recheck]::before { border-color: var(--on); }
-.strip__ticks .tick:hover::before { height: 30px; }
-.strip__ticks .tick.is-on::before { height: 30px; box-shadow: 0 0 0 3px var(--lit); }
-@media (prefers-reduced-motion: no-preference) { .strip__ticks .tick::before { transition: height 120ms ease-out; } }
-.strip__n { display: block; margin-top: 0.15em; padding-left: 2px; color: var(--ink-3); font-size: 0.76em; font-variant-numeric: tabular-nums; }
-.strip__say { display: flex; flex-wrap: wrap; gap: 0.2em 1.5em; min-height: 1.6em; margin-top: 0.7rem; color: var(--ink-2); font-size: 0.94em; }
-.strip__key { display: inline-flex; align-items: center; gap: 0.5em; }
-.strip__key .tick::before, .reqf .tick::before { width: 6.5px; height: 14px; }
-.strip__on { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.strip__on q { margin-left: 0.3em; color: var(--ink); font-family: var(--font-serif); font-size: 1.06em; }
 
 .contract { margin-top: 3.4rem; padding-top: 2.2rem; border-top: 1px solid var(--rule); }
 .contract > h2, .nb h2 { font: 600 1.42em/1.25 var(--font-serif); }
@@ -313,7 +301,7 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .katex { font-size: 1.06em; line-height: 1.25; }
 .mi { white-space: nowrap; }
 .eq { display: block; margin: 0.35em 0; line-height: 1.5; white-space: nowrap; overflow: auto hidden; scrollbar-width: none; }
-.eqno { position: absolute; right: 0; top: 50%; transform: translateY(-50%); color: var(--ink-3); font: 400 0.8em/1.3 var(--font-sans); font-variant-numeric: tabular-nums; }
+.eqno { position: absolute; right: 0.7em; top: 50%; transform: translateY(-50%); color: var(--ink-3); font: 400 0.8em/1.3 var(--font-sans); font-variant-numeric: tabular-nums; }
 .hex { display: grid; grid-template-columns: repeat(auto-fill, 8.6ch); max-width: calc(4 * 8.6ch + 3.4em); gap: 0.1em 1.1em; font: 400 0.76em/1.65 var(--font-mono); }
 .stop { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -344,7 +332,7 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .cell:focus-visible { outline: none; }
 .cell--code:focus-visible .cell__head { outline: 2px solid var(--on); outline-offset: -2px; }
 
-.tools { display: none; flex: none; gap: 1px; padding-right: 0.4rem; }
+.tools { display: none; flex: none; align-self: center; gap: 1px; padding-right: 0.4rem; }
 .is-open .tools { display: flex; }
 .tool { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--ink-2); }
 .tool:hover { background: var(--sunk); color: var(--ink); }
@@ -359,11 +347,10 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .input { position: relative; border: 1px solid var(--rule); border-radius: 7px; background: var(--panel); overflow: hidden; }
 .editing .input { border-color: var(--on); background: var(--surface); }
 /* The strip at a cell's left edge says what Verus has said about exactly this text. Its grammar follows Dafny's gutter (borrowed/README.md):
-   a solid line is verified, a zigzag is being verified, red is rejected. A broken line means trust is involved: grey for a trusted contract,
-   green for an item verified modulo trusted contracts. An item with no proof obligation has no strip. */
-.input::before { content: ""; position: absolute; z-index: 1; inset: 0 auto 0 0; width: 4px; pointer-events: none; }
-[data-state=proved] .input::before { background: var(--proved-line); }
-[data-state=assumes] .input::before { background: repeating-linear-gradient(180deg, var(--proved-line) 0 9px, transparent 9px 13px); }
+   a green line is verified, a zigzag is being verified, red is rejected. A broken grey line is a contract taken on trust. What a verified
+   item is verified modulo is said in words, in its panel. An item with no proof obligation has no strip. */
+.input::before { content: ""; position: absolute; z-index: 1; inset: 0 auto 0 0; width: 3px; pointer-events: none; }
+[data-state=proved] .input::before, [data-state=assumes] .input::before { background: var(--proved-line); }
 [data-state=assumed] .input::before { background: repeating-linear-gradient(180deg, var(--rule-control) 0 9px, transparent 9px 13px); }
 [data-state=blocked] .input::before { background: var(--rule-control); }
 [data-state=failed] .input::before, [data-state=refuted] .input::before, [data-state=hollow] .input::before { background: var(--fail); }
@@ -415,8 +402,8 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .clause.hov { background: var(--hover); }
 .clause.lit { background: var(--lit); }
 .cm-editor .nm:hover { text-decoration: underline 1px; text-underline-offset: 0.2em; }
-.fold { padding: 0 0.55em; border: 1px solid var(--rule-strong); border-radius: 4px; background: var(--ground); color: var(--ink-2); cursor: pointer; }
-.fold:hover { border-color: var(--rule-control); color: var(--ink); }
+.fold { padding: 0 0.5em; border-radius: 4px; background: var(--hover); color: var(--ink-2); cursor: pointer; }
+.fold:hover { color: var(--ink); text-decoration: underline 1px; text-underline-offset: 0.2em; }
 .cm-content .unneeded { opacity: 0.6; }
 
 .cm-tooltip.cm-tooltip { z-index: 30; max-width: min(90vw, 60em); border: 1px solid var(--rule-strong); border-radius: 7px; background: var(--ground); color: var(--code-ink); box-shadow: var(--shadow); font-size: var(--code); overflow: hidden; }
@@ -436,7 +423,9 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 /* ---- Under a cell: what Verus said, and what was run on it ---- */
 
 .foot { position: relative; }
-.is-on .foot:has(.n-fail, .no, .repl:not([hidden]), .prop) { position: sticky; bottom: 0; z-index: 2; background: var(--ground); }
+/* What Verus rejected stays in the window while its cell is in hand, over the foot of a long text. So does the question at the cursor,
+   where it has no column of its own. Earlier answers rest under the cell. */
+.is-on .foot:has(.out .n-fail, .out .no, .out .prop), .at-cursor .foot:has(.repl:not([hidden])) { position: sticky; bottom: 0; z-index: 2; background: var(--ground); }
 .out, .repl { padding: 0.7rem 0 0; font-size: 0.95em; }
 .out > * + * { margin-top: 0.8em; }
 .no { color: var(--fail); }
@@ -530,8 +519,8 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 [data-verus=verified] > .ctx__goal i::before { content: "✓"; color: var(--proved-line); }
 [data-verus]:not([data-verus=""]):not([data-verus=verified]) > .ctx__goal i::before { content: "✗"; color: var(--fail); }
 @media (min-width: 1100px) {
-  .at-cursor .foot { position: static !important; }
-  .at-cursor .repl { position: fixed; top: var(--top-h); right: calc((100vw - min(100vw, 2100px)) / 2); bottom: 0; z-index: 6; display: flex; flex-direction: column; gap: 0.7em; width: var(--side); padding: 1.5rem clamp(22px, 1.9vw, 34px) 1.2rem; border-left: 1px solid var(--rule); background: var(--panel); }
+  .at-cursor .foot .n-fail { max-height: 34vh; }
+  .at-cursor .repl { position: fixed; top: var(--top-h); right: calc((100vw - min(100vw, 2100px)) / 2); bottom: 0; z-index: 6; display: flex; flex-direction: column; gap: 0.7em; width: var(--side); padding: 1.5rem clamp(22px, 1.9vw, 34px) 1.2rem; border-left: 1px solid var(--rule); background: var(--ground); }
   .at-cursor .repl > * { flex: none; }
   .at-cursor .ctx { flex: 0 1 auto; min-height: 5em; overflow: auto; }
   .at-cursor .ctx > summary { display: none; }
@@ -556,6 +545,9 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .bx-lit { padding: 0.06em 0.18em; margin-left: -0.18em; border-radius: 3px; background: var(--lit); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .bx-phrase--eq { max-height: 11.5em; overflow: auto; font-size: 1.05em; }
 .bx-phrase--eq .bx-lit { display: block; margin: 0; padding: 0.4em 0.7em; }
+.bx-phrase--eq .eq { display: block; white-space: nowrap; }
+.bx-back { font-size: 0.94em; }
+.box:focus { outline: none; }
 .box > .bx-link { margin-top: 1.7rem; }
 .box > .bx-link + .bx-link { padding-top: 1.5rem; border-top: 1px solid var(--rule); }
 .bx-to { color: var(--ink-2); font-size: 1em; font-weight: 400; line-height: 1.45; }
@@ -641,6 +633,14 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .req__phrase { display: block; padding: 0; border: 0; background: none; font: 400 1.12em/1.5 var(--font-serif); text-align: left; text-wrap: pretty; }
 .req__phrase + .req__phrase { margin-top: 0.55em; }
 .req__phrase:hover { --ph-line: var(--ink); }
+/* A formula on its own line has a rule beside it, as in the notebook, and is set to the width of its column. */
+.req__eq { display: block; padding-left: 0.7em; border-left: 2px solid var(--rule-strong); }
+.req__eq .eq { display: block; white-space: nowrap; }
+.req__eq .hex { display: grid; grid-template-columns: repeat(auto-fill, 8.6ch); }
+.req__phrase { width: 100%; }
+.req__phrase:hover .req__eq { border-left-color: var(--ink); }
+.req[data-req=assumed] .n-state .ok { color: var(--ink-2); font-weight: 400; }
+.reqs__foot { max-width: 46em; margin-top: 2.4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule); color: var(--ink-2); }
 .req__to ul { display: grid; gap: 1.1rem; }
 .reqt__head { min-width: 0; }
 .reqt__rel { display: block; color: var(--ink-2); font-size: 0.94em; }
@@ -676,7 +676,8 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
 .find li.is-section { grid-template-columns: 1fr; }
 .find li.is-section b { font: 600 1em/1.4 var(--font-sans); }
 .find li span { overflow: hidden; color: var(--ink-2); font: 400 0.94em/1.4 var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
-.find li.is-on, .find li:hover { background: var(--sunk); }
+.find li.is-none { color: var(--ink-2); cursor: default; }
+.find li.is-on, .find li[data-i]:hover { background: var(--sunk); }
 .runs { width: min(58em, 94vw); max-height: 84vh; margin: 8vh auto auto; }
 .runs__head { display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.9em 1.3em; border-bottom: 1px solid var(--rule); }
 .runs__head h2 { font-size: 1.1em; }
@@ -704,13 +705,15 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
   .box { max-width: 46rem; margin: 0 auto; padding-bottom: 2rem; }
   .bx-bar { height: 46px; }
   .bx-phrase { font-size: 1.2em; line-height: 1.42; }
-  .bx-phrase--eq { max-height: 7em; font-size: 1em; }
-  #back { top: calc(var(--top-h) + 10px); bottom: auto; left: 50%; transform: translateX(-50%); }
+  .bx-phrase--eq { max-height: 9.5em; font-size: 1em; }
   .nb { padding-bottom: 70vh; }
-  #title { width: auto; }
 }
+@media (max-width: 1239.98px) { #title { width: auto; margin-right: 0.9em; } }
+@media (min-width: 1100px) and (max-width: 1359.98px) { .bx-code { padding-inline: 10px; font-size: 0.76em; } }
 @media (max-width: 960px) { .kernel__rest { display: none; } }
-@media (max-width: 900px) {
+/* The table of requirements needs the width of its longest formula in the first column. Below that its rows are stacked. */
+@media (min-width: 1100px) and (max-width: 1359.98px) { .reqs__table thead th:nth-child(1) { width: 34%; } .req > td, .reqs__table thead th { padding-right: 1.2rem; } .reqs__cols, .reqt { column-gap: 1.2rem; } }
+@media (max-width: 1099.98px) {
   .reqs__table, .reqs__table tbody, .req, .req > td, .reqs__sec, .reqs__sec th { display: block; width: auto; }
   .reqs__table thead { display: none; }
   .req { padding: 0.9rem 0 1.1rem; border-top: 1px solid var(--rule); }
@@ -724,6 +727,7 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
   .top { flex-wrap: wrap; gap: 0 0.9em; height: auto; padding: 0 16px; }
   #title, #goto, #kernel { height: 44px; }
   #goto { padding: 0; border: 0; } #goto kbd { display: none; }
+  .count:not(.no) { display: none; }
   .views { order: 9; flex: 1 0 100%; gap: 1.1em; font-size: 0.97em; height: 38px; margin: 0 -16px; padding: 0 16px; border-top: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }
   .view { flex: none; } .view.is-on::after { bottom: 0; }
   .nb, .viewbar { padding-top: 1.8rem; }
@@ -734,11 +738,10 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0.08em 0.4em; border: 1p
   .cl { flex-wrap: wrap; } .cl__say { flex-basis: 100%; }
   .sec-chip { margin-left: -0.4em; }
   .contract { margin-top: 2.6rem; }
-  .strip__row { --tick: 11px; flex-wrap: wrap; justify-content: flex-start; gap: 0.7rem 9px; }
-  .strip__say { flex-direction: column; min-height: 4.8em; }
   .ev__cost { margin-left: 0; }
   .evrs { grid-template-columns: 1fr; gap: 0; } .evr dd { margin-bottom: 0.5em; }
   .n-ex { grid-template-columns: 1fr; }
   .cm-editor .cm-lineNumbers .cm-gutterElement { min-width: 3.4ch; padding-left: 1.2ch; }
 }
 @media (pointer: coarse) { .bx-step, .bx-close { width: 40px; height: 40px; } .tool { width: 36px; height: 36px; } }
+@media (max-width: 600px) { .eqno { display: none; } .sample .passage { font-size: 1.24em; } }

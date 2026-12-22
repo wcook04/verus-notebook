@@ -20,9 +20,9 @@ FIPS PUB 180-4, Secure Hash Standard, August 2015
   file; sha256/fips.txt and sha256/fips.json quote it. Not subject to
   copyright in the United States.
 
-CodeMirror 6, KaTeX, JupyterLab icons, and a function adapted from React Flow
+CodeMirror 6, KaTeX and JupyterLab icons
   MIT and BSD-3-Clause. page/borrowed/README.md names each source, its licence
   file and what was changed.
 
-STIX Two Text and Source Sans 3
+STIX Two Text, Source Sans 3 and Source Code Pro
   SIL Open Font License 1.1. The licences are in page/fonts.

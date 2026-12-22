@@ -7,7 +7,7 @@ import {EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLin
 
 // ---- Verus, starting from CodeMirror's Rust mode (@codemirror/legacy-modes, mode/rust.js, MIT) -----------------
 // Added: Verus's own words, spec operators (==>, =~=), the property! macro's headings, and "key: sentence" labels.
-// The token classes are the ones VS Code's Light+ and Dark+ themes colour with rust-analyzer running: control flow, declarations,
+// The token classes are the ones VS Code's Light+ and Dark+ themes tell apart with rust-analyzer running: control flow, declarations,
 // functions, types and namespaces, constants, variables.
 
 const VERUS = 'spec proof exec open closed uninterp broadcast tracked ghost requires ensures invariant invariant_except_break decreases recommends returns opens_invariants no_unwind via when by assert assume reveal reveal_with_fuel hide forall exists choose implies old final is has'.split(' ');

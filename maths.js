@@ -68,10 +68,13 @@ function sentence(text) {
 // A formula wider than its column is set smaller, never cut and never broken; below two thirds it scrolls.
 function fitMaths(root) {
   for (const e of root.querySelectorAll('.eq')) {
-    const k = e.querySelector('.katex');
+    const have = e.clientWidth, measure = () => { const r = document.createRange(); r.selectNodeContents(e.querySelector('.katex')); return r.getBoundingClientRect().width; };
+    const put = tex => katex.render(tex, e, {output: 'html', displayMode: false, throwOnError: false, strict: 'ignore'});
+    if (e.tex && have) put(e.tex[0]);
+    let k = e.querySelector('.katex');
     k.style.fontSize = '';
-    const r = document.createRange(); r.selectNodeContents(k);
-    const need = r.getBoundingClientRect().width, have = e.clientWidth;
+    let need = measure();
+    if (e.tex && have && have / need < 0.8) { put(e.tex[1]); k = e.querySelector('.katex'); need = measure(); }
     if (have && need > have) k.style.fontSize = `${Math.max(0.66, 1.06 * have / need * 0.985).toFixed(3)}em`;
   }
 }
@@ -94,7 +97,10 @@ function typeset(text) {
       if (/\S\s{4,}\S/.test(rows[0]) && /^\s{4,}/.test(rows[1] || '')) {
         const [left, first] = rows[0].split(/ = (.*)/s);
         const cells = [first, ...rows.slice(1)].map(r => r.trim().split(/\s{4,}/).map(latex).join(' & '));
-        out.push(set(`${latex(left)} = \\begin{cases}${cells.join('\\\\[0.2em]')}\\end{cases}`, rows.join('\n'), true));
+        const cases = cs => `${latex(left)} = \\begin{cases}${cs.join('\\\\[0.2em]')}\\end{cases}`, e = set(cases(cells), rows.join('\n'), true);
+        // In a narrow column each condition goes under its own case.
+        e.tex = [cases(cells), cases(cells.map(c => c.replace(' & ', '\\\\ \\quad ')))];
+        out.push(e);
       } else {
         // Eight short rows read better as two columns of four, each read downwards.
         // Words joined end to end are a long row: the second half goes under the first.
